@@ -1,0 +1,49 @@
+document:
+  title: "오로라 프로젝트 데모"
+  subtitle: "가상 협업 도구의 발표 레이아웃 예시"
+  date: "2099.12.31"
+  footer_title: "DEMO · 가상 데이터"
+pages:
+  - rows:
+      - columns:
+          - type: title
+            eyebrow: "DEMO ONLY"
+            title: "가상 프로젝트의 구조를<br/>어떻게 보여줄 것인가"
+            subtitle: "모든 명칭과 내용은 발표 레이아웃 검증용 더미 데이터입니다."
+      - columns:
+          - type: callout
+            label: "샘플 질문"
+            body: "한 페이지에서 제목, 핵심 문장과 강조 요소의 위계를 어떻게 정렬할지 확인합니다."
+  - rows:
+      - columns:
+          - type: metric
+            label: "샘플 모듈"
+            value: "3개"
+            caption: "레이아웃 검증용 가상 수치"
+          - type: metric
+            label: "예시 단계"
+            value: "Beta"
+            caption: "실재하지 않는 상태값"
+          - type: metric
+            label: "더미 일정"
+            value: "D+7"
+            caption: "의미 없는 테스트 일정"
+      - columns:
+          - type: comparison
+            title: "가상 구성 비교"
+            left_label: "간단 구성"
+            left_body: "한 화면에서 세 가지 샘플 상태를 요약"
+            right_label: "확장 구성"
+            right_body: "두 화면에서 세부 더미 정보를 순차 제시"
+  - rows:
+      - columns:
+          - type: timeline
+            title: "샘플 진행 순서"
+            items:
+              - {label: "01", body: "가상의 항목과 상태를 정의합니다."}
+              - {label: "02", body: "예시 화면과 표를 구성합니다."}
+              - {label: "03", body: "더미 결과의 정렬과 가독성을 확인합니다."}
+      - columns:
+          - type: callout
+            label: "주의"
+            body: "오로라 프로젝트, 모든 수치와 일정은 실제 업무와 무관한 시각 검증용 데이터입니다."

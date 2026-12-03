@@ -1,0 +1,55 @@
+document:
+  title: "가상 서비스 운영 방향 검토"
+  subtitle: "사용자 기대와 제공 범위의 정렬"
+  date: "2026.07.13"
+  footer_title: "가상 서비스 운영 방향 검토"
+pages:
+  - rows:
+      - columns:
+          - type: title
+            eyebrow: "FICTIONAL BRIEF · 2026.07.13"
+            title: "가상 서비스 운영 방향 검토"
+            subtitle: "사용자 기대와 제공 가능한 수준의 간극을 확인합니다."
+      - columns:
+          - type: callout
+            label: "회의 목표"
+            body: "가상 서비스의 범위와 첫 업무 흐름을 정하고자 합니다."
+      - columns:
+          - type: table
+            title: "가상 서비스의 범위"
+            columns: ["범위", "제공 가치", "제품적 의미"]
+            rows:
+              - ["내부 요청 분석", "주제·요약·우선순위", "운영 현황판"]
+              - ["외부 의견 수집", "채널별 이슈 통합", "관찰 범위 확장"]
+              - ["업무 맥락 조회", "영향 대상·원인 확인", "상황 이해"]
+              - ["후속 작업 연결", "대상 전달·승인 후 조치", "운영 자동화"]
+      - columns:
+          - type: text
+            title: "검토 원칙"
+            body: "내부 요청 분석은 기본 분류와 요약으로도 시작할 수 있습니다. 차별화는 외부 의견과 업무 맥락을 연결해 우선 대응 대상을 제시하는 지점에서 검증합니다."
+  - rows:
+      - columns:
+          - type: heading
+            level: 2
+            text: "회의에서 결정할 사항"
+      - columns:
+          - type: list
+            title: "확인 질문"
+            items:
+              - "사용자가 기대하는 최종 행동은 무엇입니까?"
+              - "연결 가능한 공통 식별키를 보유하고 있습니까?"
+              - "조회와 실행 중 어디까지 연결할 수 있습니까?"
+      - columns:
+          - type: comparison
+            title: "초기 단계의 권고"
+            left_label: "초기 버전"
+            left_body: "요청 분석 + 업무 맥락 조회 + 우선 대응 대상 제시"
+            right_label: "후속 단계"
+            right_body: "승인 후 작업 생성·캠페인 실행 등 자동화 확대"
+      - columns:
+          - type: timeline
+            title: "추진 순서"
+            items:
+              - {label: "1단계", body: "내부 요청 분석과 이슈 우선순위화"}
+              - {label: "2단계", body: "업무 맥락 조회"}
+              - {label: "3단계", body: "검증된 업무의 실행 연결"}

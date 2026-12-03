@@ -1,0 +1,4 @@
+interface:
+  display_name: "ReportLab 문서·슬라이드 디자인 시스템"
+  short_description: "토큰 기반 A4 문서·16:9 슬라이드 PDF 및 diagram-design 스타일 벡터 다이어그램 생성"
+  default_prompt: "Use $reportlab-design-system to compose semantic components and diagram-design style vector diagrams (steps, boundary, pipeline, layers, cycle), and render a polished Korean A4 document or 16:9 slide PDF (with optional 1920x1080 PNG export)."

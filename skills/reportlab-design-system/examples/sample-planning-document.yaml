@@ -1,0 +1,68 @@
+document:
+  title: "오로라 프로젝트 샘플 기획안"
+  subtitle: "가상 협업 도구의 문서 레이아웃 예시"
+  date: "2099.12.31"
+  footer_title: "DEMO · 가상 데이터"
+pages:
+  - rows:
+      - columns:
+          - type: title
+            eyebrow: "DEMO ONLY · FICTIONAL CONTENT"
+            title: "오로라 프로젝트 샘플 기획안"
+            subtitle: "명칭, 기능, 수치와 일정은 레이아웃 검증을 위해 작성한 가상 데이터입니다."
+      - columns:
+          - type: callout
+            label: "예시 목적"
+            body: "문서 제목, 섹션, 표와 본문의 시각적 위계를 확인합니다."
+      - columns:
+          - type: table
+            title: "1. 가상 기능 구성"
+            columns: ["구분", "샘플 기능", "예상 결과"]
+            rows:
+              - ["알파 모듈", "항목 수집", "샘플 목록 생성"]
+              - ["베타 모듈", "조건 분류", "가상 그룹 정리"]
+              - ["감마 모듈", "상태 표시", "예시 현황판 구성"]
+              - ["델타 모듈", "결과 내보내기", "테스트 파일 생성"]
+      - columns:
+          - type: text
+            title: "작성 원칙"
+            level: 3
+            body: "오로라 프로젝트는 실재하지 않습니다. 각 문장은 컴포넌트의 줄바꿈, 간격과 정보 밀도를 시험할 수 있도록 구성한 더미 텍스트입니다."
+  - rows:
+      - columns:
+          - type: heading
+            level: 2
+            text: "2. 예시 의사결정 항목"
+      - columns:
+          - type: list
+            title: "확인 질문"
+            level: 3
+            items:
+              - "첫 화면에 어떤 샘플 정보를 배치합니까?"
+              - "가상 사용자에게 어떤 상태를 보여줍니까?"
+              - "예제 결과를 어떤 형식으로 내보냅니까?"
+      - columns:
+          - type: comparison
+            title: "가상 옵션 비교"
+            level: 3
+            left_label: "옵션 A"
+            left_body: "단일 화면에서 세 가지 샘플 상태를 요약"
+            right_label: "옵션 B"
+            right_body: "두 화면으로 나누어 세부 예시를 순차 표시"
+      - columns:
+          - type: table
+            title: "샘플 결정 기록"
+            level: 3
+            columns: ["항목", "가상 기준", "예시 산출물"]
+            rows:
+              - ["초기 화면", "정보량과 가독성", "와이어프레임 1개"]
+              - ["표시 상태", "구분 가능성", "상태 목록 3개"]
+              - ["내보내기", "형식 일관성", "테스트 파일 1개"]
+      - columns:
+          - type: timeline
+            title: "가상 진행 순서"
+            level: 3
+            items:
+              - {label: "1단계", body: "샘플 항목과 상태 정의"}
+              - {label: "2단계", body: "가상 화면과 표 구성"}
+              - {label: "3단계", body: "더미 결과 검토"}

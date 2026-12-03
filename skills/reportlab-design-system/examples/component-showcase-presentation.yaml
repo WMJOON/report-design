@@ -1,0 +1,48 @@
+document:
+  title: "복합 컴포넌트 데모"
+  subtitle: "가상 데이터를 이용한 발표 레이아웃 검증"
+  date: "2099.12.31"
+  footer_title: "DEMO · 가상 데이터"
+pages:
+  - rows:
+      - columns:
+          - type: title
+            eyebrow: "SEMANTIC COMPONENTS"
+            title: "질문과 체크 항목을<br/>전용 구조로 보여줍니다"
+            subtitle: "모든 문장과 조건은 시각 검증을 위한 더미 데이터입니다."
+      - columns:
+          - type: question_grid
+            title: "샘플 확인 질문"
+            level: 3
+            items:
+              - "첫 화면의 목적은 무엇입니까?"
+              - "어떤 가상 상태를 표시합니까?"
+              - "누가 결과를 확인합니까?"
+              - "어떤 기준으로 완료합니까?"
+      - columns:
+          - type: checklist
+            title: "샘플 완료 조건"
+            level: 3
+            items:
+              - "가상 범위를 정했습니다."
+              - "더미 상태를 정했습니다."
+              - "검토자를 정했습니다."
+              - "다음 일정을 정했습니다."
+  - rows:
+      - columns:
+          - type: numbered_items
+            title: "가상 논의사항"
+            level: 3
+            items:
+              - {label: "범위", body: "샘플 화면에 포함할 항목을 정합니다."}
+              - {label: "표현", body: "번호와 설명의 위계를 확인합니다."}
+              - {label: "검토", body: "더미 완료 기준을 정합니다."}
+  - rows:
+      - columns:
+          - type: hypothesis
+            label: "초기 가설"
+            body: "핵심 정보만 먼저 보여주면 가상의 사용자가 구조를 더 빠르게 이해할 수 있습니다."
+      - columns:
+          - type: decision
+            label: "결정문"
+            body: "다음 샘플은 한 화면 요약 구성을 기준으로 제작합니다."

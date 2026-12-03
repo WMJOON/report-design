@@ -1,0 +1,82 @@
+font_family: "Noto Sans KR"
+
+color_palette:
+  primary: "#17365D"
+  accent: "#2F75B5"
+  text: "#202B33"
+  muted: "#66727C"
+  surface: "#F4F6F8"
+  surface_accent: "#EAF2F8"
+  border: "#D7DEE5"
+  white: "#FFFFFF"
+
+typography:
+  document:
+    title:
+      size: 21
+      leading: 28
+      space_before: 4
+      space_after: 6
+    section:
+      size: 13.5
+      leading: 18
+      space_before: 7
+      space_after: 5
+    subsection:
+      size: 10.5
+      leading: 15
+      space_before: 5
+      space_after: 4
+    body:
+      size: 9.2
+      leading: 14.2
+      space_before: 0
+      space_after: 0
+    small:
+      size: 7.8
+      leading: 11.2
+      space_before: 0
+      space_after: 0
+    metric:
+      size: 23
+      leading: 27
+      space_before: 4
+      space_after: 3
+  presentation:
+    title:
+      size: 30
+      leading: 37
+      space_before: 4
+      space_after: 7
+    section:
+      size: 15
+      leading: 20
+      space_before: 8
+      space_after: 6
+    subsection:
+      size: 12
+      leading: 17
+      space_before: 6
+      space_after: 5
+    body:
+      size: 11
+      leading: 17
+      space_before: 0
+      space_after: 0
+    small:
+      size: 9.3
+      leading: 13.5
+      space_before: 0
+      space_after: 0
+    metric:
+      size: 28
+      leading: 32
+      space_before: 4
+      space_after: 3
+
+spacing:
+  accent_inset: 8
+  column_gap: 12
+  document_row_gap: 9
+  presentation_row_gap: 14
+  paragraph_gap: 6
