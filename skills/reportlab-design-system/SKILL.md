@@ -49,8 +49,4 @@ When the input `.md` was produced by `document-design-system` (`scripts/render.p
 - `Assumption`, `Claim`, `Hypothesis`, `DecisionQuestion` → accented `hypothesis` box
 - `Policy`, `Constraint`, `Risk`, `Rationale`, `Critique`, `UnresolvedIssue` → left-accent `callout`
 
-## Legacy YAML path
-
-The legacy structured YAML renderer (`scripts/render_design_system.py` with `assets/design-tokens*.yaml` and `layouts/*.yaml`) remains available for backward compatibility with existing YAML fixtures; see [references/component-contract.md](references/component-contract.md) and [references/design-tokens.md](references/design-tokens.md). Prefer `render_md.py` + `assets/skins/*.ttl` for all new documents and slides.
-
 Keep bundled examples explicitly fictional and free of real client, company, product, project, or strategy content.
