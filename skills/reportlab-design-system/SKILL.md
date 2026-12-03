@@ -1,85 +1,56 @@
 ---
 name: reportlab-design-system
-description: Create polished Korean A4 documents, editorial coursebooks, handouts, and 16:9 presentation PDFs with a token-driven ReportLab design system and native diagram-design style vector diagrams. Use for flat editorial briefs, lecture coursebooks, executive presentation PDFs, custom font and colour branding, semantic question, agenda, hypothesis, decision, and checklist components, or embedded vector editorial diagrams (steps, boundary, pipeline, layers, cycle) styled after cathrynlavery/diagram-design with strict WCAG contrast and layout validation from YAML content.
+description: Transform Markdown (.md) files — including DDS-rendered Markdown with semantic annotations or Obsidian notes — into polished Korean A4 editorial PDFs and 16:9 presentation slides (with 1920x1080 PNG export) using Turtle (.ttl) design skins and native diagram-design style vector diagrams (steps, boundary, pipeline, layers, cycle). Use when converting a Markdown document into an editorial report, coursebook, handout, or 16:9 slide deck with embedded vector diagrams, or customizing ReportLab typography and colour skins in TTL.
 ---
 
-# ReportLab Design System
+# ReportLab Design System (`report-design`)
 
 ## Goal
 
-Render reusable Korean documents with a clear editorial hierarchy across A4 portrait and 16:9 landscape media. Combine flat editorial typography, tables, callouts, and semantic components with native vector diagrams (`steps`, `boundary`, `pipeline`, `layers`, `cycle`) styled after `cathrynlavery/diagram-design` — all driven by validated YAML tokens and content schemas.
+Take a Markdown (`.md`) file as the source of truth — whether a plain Obsidian note or Markdown rendered by `document-design-system` (DDS) — enrich key structural flows with `diagram-design` style vector diagrams, and render a publication-grade Korean A4 PDF or 16:9 slide deck governed by a Turtle (`.ttl`) skin.
 
-## Required workflow
+## Primary workflow (Markdown → TTL Skin → PDF / 16:9 Slides)
 
-1. Select `layouts/document.yaml` for A4 portrait documents or `layouts/presentation.yaml` for 16:9 landscape presentation PDFs.
-2. Pick a token file:
-   - `assets/design-tokens.yaml` for the classic navy/blue corporate palette.
-   - `assets/design-tokens-editorial.yaml` for the editorial coursebook + `diagram-design` skin (navy `#17365D`, burnt-tangerine `#BF4520` focal accent, `#F5F5F5` paper, `#2D3142` ink, `#4F5D75` muted arrows).
-   - Read [references/design-tokens.md](references/design-tokens.md) before editing token values.
-3. Read [references/component-contract.md](references/component-contract.md) and, when using diagrams, [references/diagram-grammar.md](references/diagram-grammar.md). Model each page as rows containing one or more components. Use `examples/` as schema fixtures.
-4. Use only the supported component types: `title`, `heading`, `text`, `callout`, `metric`, `table`, `list`, `timeline`, `comparison`, `question_grid`, `numbered_items`, `hypothesis`, `decision`, `checklist`, and `diagram`.
-5. Render using `scripts/render_design_system.py` (or `uv run --with reportlab --with pypdf python3 scripts/render_design_system.py ...` when ReportLab is not in the default Python runtime).
-6. Convert every output page to PNG and visually inspect it. Shorten copy or split pages rather than bypassing validation or shrinking typography below a readable size.
+1. **Read the source `.md`**: Understand the document's narrative, tables, decisions, callouts, and where a visual diagram communicates structure better than prose.
+2. **Enrich with diagrams & layout breaks** (into a render-ready `.md` copy unless the user asks to edit the original in place):
+   - Keep prose, tables, lists, checklists, Obsidian callouts (`> [!decision]`, `> [!important]`, `> [!hypothesis]`), and DDS `<!-- dds {...} -->` annotations intact.
+   - Insert concise ```` ```diagram <variant> ```` blocks (`steps`, `boundary`, `pipeline`, `layers`, `cycle`) and ```` ```metrics ```` blocks only where visual topology beats text. Read [references/markdown-guide.md](references/markdown-guide.md) and [references/diagram-grammar.md](references/diagram-grammar.md).
+   - Reserve focal accent (`*`) for **at most 1–2 nodes per diagram** (validator rejects >2).
+   - For 16:9 slides (`--layout slides`), separate slides with `---` and keep **one diagram per slide** (optionally paired with one takeaway callout or decision bar).
+3. **Select a Turtle (`.ttl`) skin**:
+   - `assets/skins/editorial.ttl` (default): `diagram-design` editorial skin (`#17365D` navy, `#BF4520` burnt-tangerine accent, `#F5F5F5` paper, `#2D3142` ink).
+   - `assets/skins/corporate.ttl`: corporate navy/cobalt skin.
+   - All skins are validated for WCAG contrast and typography hierarchy by `scripts/ttl_skin.py`.
+4. **Render PDF (and optional `1920×1080` PNG slides)**:
+   ```bash
+   # A4 document PDF
+   uv run --with reportlab --with pypdf --with rdflib python3 scripts/render_md.py \
+     --input /absolute/path/doc.md \
+     --skin assets/skins/editorial.ttl \
+     --layout document \
+     --output /absolute/path/output.pdf
 
-Keep bundled examples explicitly fictional and free of real client, company, product, project, or strategy content. Use them only as schema and layout fixtures.
+   # 16:9 slide deck PDF + exact 1920x1080 Full HD PNG slides
+   uv run --with reportlab --with pypdf --with rdflib python3 scripts/render_md.py \
+     --input /absolute/path/slides.md \
+     --skin assets/skins/editorial.ttl \
+     --layout slides \
+     --output /absolute/path/slides.pdf \
+     --export-png-dir /absolute/path/slides-png \
+     --png-dpi 144
+   ```
+   Pass `--font-dir /path/to/fonts` when `NotoSansKR-{Regular,SemiBold,Bold}.ttf` are outside `~/Library/Fonts`. Pass `--expect-pages N` to enforce exact page/slide count.
+5. **Visual verification (required)**: Inspect every rendered PNG page (`pdftoppm -png -r 160` or `--export-png-dir`). Confirm Korean glyphs, heading/eyebrow hierarchy, contrast, table widths, uniform diagram card heights, crisp arrows, and zero clipping or page overflow.
 
-## Architecture
+## DDS integration
 
-- `assets/design-tokens.yaml` & `assets/design-tokens-editorial.yaml`: user-customisable `font_family`, `color_palette`, optional `diagram_palette`, media-specific `typography`, and global `spacing`.
-- `layouts/*.yaml`: fixed canvas, margins, and page chrome. A4 uses no top header and keeps a footer only; presentation pages retain a compact header/footer. Use optional `document.footer_right` to replace the default right-footer label (e.g., date or blank for page number only).
-- content YAML: information, semantic components, and declarative `diagram` specs only.
-- `scripts/render_design_system.py` + `scripts/diagram_components.py`: ReportLab renderer and vector diagram engine. Uses macOS Ruby's standard YAML parser so no PyYAML package is required in the PDF runtime.
+When the input `.md` was produced by `document-design-system` (`scripts/render.py` with annotations), `render_md.py` parses `<!-- dds {...} -->` comments silently (never printing raw HTML comments) and automatically renders semantic components:
+- `Decision` → dark-navy `decision` badge box
+- `Assumption`, `Claim`, `Hypothesis`, `DecisionQuestion` → accented `hypothesis` box
+- `Policy`, `Constraint`, `Risk`, `Rationale`, `Critique`, `UnresolvedIssue` → left-accent `callout`
 
-## Rendering
+## Legacy YAML path
 
-A4 document PDF:
+The legacy structured YAML renderer (`scripts/render_design_system.py` with `assets/design-tokens*.yaml` and `layouts/*.yaml`) remains available for backward compatibility with existing YAML fixtures; see [references/component-contract.md](references/component-contract.md) and [references/design-tokens.md](references/design-tokens.md). Prefer `render_md.py` + `assets/skins/*.ttl` for all new documents and slides.
 
-```bash
-uv run --with reportlab --with pypdf python3 scripts/render_design_system.py \
-  --tokens assets/design-tokens-editorial.yaml \
-  --layout layouts/document.yaml \
-  --content /absolute/path/content.yaml \
-  --output /absolute/path/output.pdf
-```
-
-16:9 slide deck PDF + optional Full HD (`1920×1080`) PNG slides:
-
-```bash
-uv run --with reportlab --with pypdf python3 scripts/render_design_system.py \
-  --tokens assets/design-tokens-editorial.yaml \
-  --layout layouts/presentation.yaml \
-  --content /absolute/path/slides.yaml \
-  --output /absolute/path/slides.pdf \
-  --export-png-dir /absolute/path/slides-png \
-  --png-dpi 144
-```
-
-- `--expect-pages N`: enforce exact page/slide count.
-- `--font-dir /path/to/fonts`: use when `NotoSansKR-{Regular,SemiBold,Bold}.ttf` are outside `~/Library/Fonts`.
-- `--export-png-dir <dir>` + `--png-dpi 144`: exports exact `1920×1080` PNG slide images for Keynote, PowerPoint, or Google Slides (`288` for 4K `3840×2160`).
-
-## 16:9 slide mode guidelines
-
-- Keep **one diagram per slide** (optionally paired with one concise `callout` or `decision` takeaway bar underneath). Never stack two diagrams vertically on one 16:9 slide.
-- Diagram typography and spacing automatically scale up (`1.35×`) under `layouts/presentation.yaml` for conference-room readability.
-- Use `examples/editorial-diagram-presentation.yaml` as the 5-slide schema reference covering all five variants (`steps`, `boundary`, `pipeline`, `layers`, `cycle`).
-
-## Component, diagram, and grid rules
-
-- Build each page with `rows`; each row has `columns` containing components. A row with 2–3 columns must use the **same component `type`** across every column.
-- Map Markdown hierarchy explicitly: `title` is `#`; `heading` (`level: 2` or `3`, optional `eyebrow`) is `##` or `###`. Use `title` only once, in the opening row of page 1.
-- Full-width-only components: `heading`, `table`, `question_grid`, `numbered_items`, `hypothesis`, `decision`, `checklist`, and `diagram`.
-- For `diagram` components (see [references/diagram-grammar.md](references/diagram-grammar.md)):
-  - Pick one variant: `steps` (progression + optional checklist card + optional `foundation` bar), `boundary` (zones with nested cards or divided blocks), `pipeline` (compact 3–6 stage I/O flow), `layers` (vertical tier stack), or `cycle` (3–4 node feedback loop).
-  - Reserve `accent: true` for **at most 1–2 focal nodes** per diagram (enforced by validator).
-  - Keep copy terse (target 4/10 editorial density). If a 3-column table communicates the same thing, use `table` instead.
-- Do not bypass component validation to make oversized content fit. Shorten or split the content instead.
-
-## Validation
-
-```bash
-pdfinfo /absolute/path/output.pdf
-pdftoppm -png -r 160 /absolute/path/output.pdf /absolute/path/tmp/preview
-```
-
-Confirm Korean glyphs, title/eyebrow hierarchy, colour contrast, column alignment, diagram arrow/border crispness, uniform card heights, footer placement, and zero text clipping or overlap.
+Keep bundled examples explicitly fictional and free of real client, company, product, project, or strategy content.

@@ -1,0 +1,941 @@
+#!/usr/bin/env python3
+"""Render Markdown (.md) — including DDS-annotated Markdown and Obsidian notes —
+directly to A4 editorial PDFs or 16:9 presentation slides using a Turtle (.ttl) skin
+and diagram-design style native vector diagrams."""
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from diagram_components import DiagramFlowable, validate_diagram
+from pypdf import PdfReader
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_LEFT
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (
+    BaseDocTemplate,
+    Flowable,
+    Frame,
+    KeepTogether,
+    PageBreak,
+    PageTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+)
+from ttl_skin import load_ttl_skin
+
+
+WIDESCREEN = (13.333 * 72, 7.5 * 72)
+DEFAULT_SKIN = Path(__file__).resolve().parent.parent / "assets" / "skins" / "editorial.ttl"
+
+DDS_DECISION_SEMANTICS = {"Decision"}
+DDS_HYPOTHESIS_SEMANTICS = {"Assumption", "Claim", "Hypothesis", "DecisionQuestion"}
+DDS_CALLOUT_SEMANTICS = {"Policy", "Constraint", "Risk", "Rationale", "Critique", "UnresolvedIssue", "Requirement"}
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description="Render Markdown (.md) with a TTL skin to A4 PDF or 16:9 slides.")
+    p.add_argument("--input", "-i", required=True, type=Path, help="Input Markdown file (.md)")
+    p.add_argument("--output", "-o", required=True, type=Path, help="Output PDF path")
+    p.add_argument("--skin", default=DEFAULT_SKIN, type=Path, help="Turtle (.ttl) skin file")
+    p.add_argument("--layout", choices=["document", "slides"], default="document", help="A4 document or 16:9 slides")
+    p.add_argument("--font-dir", default=Path.home() / "Library/Fonts", type=Path)
+    p.add_argument("--expect-pages", type=int)
+    p.add_argument("--export-png-dir", type=Path, help="Optional directory for per-page PNG export")
+    p.add_argument("--png-dpi", type=int, default=144, help="PNG DPI (144 = exact 1920x1080 for 16:9 slides)")
+    return p.parse_args()
+
+
+def _hex(v):
+    return colors.HexColor(v)
+
+
+def register_fonts(tokens, font_dir):
+    files = tokens["font_files"]
+    wanted = {"DS-Regular": files["regular"], "DS-Semibold": files["semibold"], "DS-Bold": files["bold"]}
+    missing = [str(font_dir / fn) for fn in wanted.values() if not (font_dir / fn).exists()]
+    if missing:
+        raise FileNotFoundError("Missing Korean fonts: " + ", ".join(missing))
+    for name, fn in wanted.items():
+        pdfmetrics.registerFont(TTFont(name, str(font_dir / fn)))
+
+
+def build_styles(tokens, presentation):
+    typo = tokens["typography"]["presentation" if presentation else "document"]
+    c = tokens["color"]
+
+    def st(name, font, key, color, align=TA_LEFT, **kw):
+        spec = typo[key]
+        kw.setdefault("spaceBefore", spec["space_before"])
+        kw.setdefault("spaceAfter", spec["space_after"])
+        return ParagraphStyle(
+            name,
+            fontName=font,
+            fontSize=spec["size"],
+            leading=spec["leading"],
+            textColor=_hex(color),
+            wordWrap="CJK",
+            alignment=align,
+            **kw,
+        )
+
+    return {
+        "h1": st("md_h1", "DS-Bold", "title", c["primary"]),
+        "h2": st("md_h2", "DS-Bold", "section", c["primary"]),
+        "h3": st("md_h3", "DS-Semibold", "subsection", c["text"]),
+        "eyebrow": st("md_eyebrow", "DS-Semibold", "small", c["accent"], spaceBefore=2, spaceAfter=1),
+        "subtitle": st("md_subtitle", "DS-Regular", "body", c["muted"], spaceBefore=0, spaceAfter=4),
+        "body": st("md_body", "DS-Regular", "body", c["text"]),
+        "callout_label": st("md_callout_label", "DS-Bold", "subsection", c["primary"], spaceBefore=0, spaceAfter=2),
+        "small": st("md_small", "DS-Regular", "small", c["text"]),
+        "small_bold": st("md_small_bold", "DS-Semibold", "small", c["text"]),
+        "table_header": st("md_table_head", "DS-Semibold", "small", c["white"]),
+        "metric": st("md_metric", "DS-Bold", "metric", c["accent"], TA_CENTER, spaceBefore=2, spaceAfter=2),
+        "metric_label": st("md_metric_label", "DS-Semibold", "small", c["muted"], TA_CENTER, spaceBefore=0, spaceAfter=1),
+        "metric_caption": st("md_metric_cap", "DS-Regular", "small", c["muted"], TA_CENTER, spaceBefore=0, spaceAfter=0),
+        "badge_label": st("md_badge", "DS-Bold", "subsection", c["white"], TA_LEFT, spaceBefore=0, spaceAfter=0),
+        "hypo_label": st("md_hypo", "DS-Semibold", "subsection", c["text"], TA_LEFT, spaceBefore=0, spaceAfter=0),
+        "body_cell": st("md_body_cell", "DS-Regular", "body", c["text"], spaceBefore=0, spaceAfter=0),
+    }
+
+
+def inline_md(text, accent_hex=None):
+    """Convert inline Markdown (bold, italic, code, links, Obsidian wikilinks) to ReportLab XML."""
+    # Obsidian wikilinks [[target|label]] or [[note]]
+    text = re.sub(r"\[\[[^\]|]+\|([^\]]+)\]\]", r"\1", text)
+    text = re.sub(r"\[\[([^\]]+)\]\]", r"\1", text)
+    # Standard Markdown links [label](url) -> label
+    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", text)
+
+    # Protect inline code spans before escaping
+    code_spans = []
+
+    def _stash_code(m):
+        code_spans.append(escape(m.group(1)))
+        return f"\x00CODE{len(code_spans) - 1}\x00"
+
+    text = re.sub(r"`([^`]+)`", _stash_code, text)
+    text = escape(text)
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+    text = re.sub(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)", r"<i>\1</i>", text)
+
+    for idx, code in enumerate(code_spans):
+        color_attr = f' color="{accent_hex}"' if accent_hex else ""
+        text = text.replace(f"\x00CODE{idx}\x00", f'<font name="DS-Semibold"{color_attr}>{code}</font>')
+    return text.replace("\n", "<br/>")
+
+
+class AccentBlock(Flowable):
+    """Left-accent vertical bar container for callouts and metric cards."""
+
+    def __init__(self, children, tokens, accent_color=None):
+        super().__init__()
+        self.children = children
+        self.tokens = tokens
+        self.accent_color = accent_color or tokens["color"]["accent"]
+        self.width = self.height = 0
+
+    def wrap(self, avail_width, avail_height):
+        self.width = avail_width
+        inset = self.tokens["spacing"]["accent_inset"]
+        inner = avail_width - inset
+        h = 0.0
+        for child in self.children:
+            h += child.getSpaceBefore()
+            _, ch = child.wrap(inner, avail_height)
+            h += ch + child.getSpaceAfter()
+        self.height = h
+        return avail_width, h
+
+    def draw(self):
+        c = self.canv
+        inset = self.tokens["spacing"]["accent_inset"]
+        c.saveState()
+        c.setStrokeColor(_hex(self.accent_color))
+        c.setLineWidth(2.0)
+        c.line(0, 0, 0, self.height)
+        cursor = self.height
+        for child in self.children:
+            cursor -= child.getSpaceBefore()
+            _, ch = child.wrap(self.width - inset, self.height)
+            cursor -= ch
+            child.drawOn(c, inset, cursor)
+            cursor -= child.getSpaceAfter()
+        c.restoreState()
+
+
+# ── Markdown + Diagram Block Parsing ─────────────────────────────────────────
+
+def _parse_frontmatter(text):
+    meta = {}
+    if not text.startswith("---\n") and not text.startswith("---\r\n"):
+        return meta, text
+    lines = text.splitlines()
+    end = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            end = idx
+            break
+    if end is None:
+        return meta, text
+    for line in lines[1:end]:
+        m = re.match(r"^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$", line)
+        if not m:
+            continue
+        k = m.group(1).strip()
+        v = m.group(2).strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in {"'", '"'}:
+            v = v[1:-1]
+        meta[k] = v
+    return meta, "\n".join(lines[end + 1 :])
+
+
+def _strip_accent_flag(text):
+    s = text.strip()
+    if s.endswith(" *") or s == "*":
+        return s[:-1].strip(), True
+    return s, False
+
+
+def _strip_tone_flag(text):
+    s = text.strip()
+    tone = None
+    for flag, val in (("~muted", "muted"), ("~paper_2", "paper_2"), ("~white", "white"), ("~divided", "divided")):
+        if flag in s:
+            s = s.replace(flag, "").strip()
+            tone = val
+    return s, tone
+
+
+def parse_diagram_block(variant, body_text, layout_name):
+    """Parse lightweight Markdown-native diagram DSL into validated diagram dict."""
+    lines = [ln.rstrip() for ln in body_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    data = {"type": "diagram", "variant": variant}
+    kv_keys = {"eyebrow", "title", "caption", "direction", "center", "center_label", "connect", "foundation"}
+
+    def _consume_kv(ln):
+        m = re.match(r"^([a-z_]+)\s*:\s*(.+)$", ln.strip())
+        if not m or m.group(1) not in kv_keys:
+            return False
+        k, v = m.group(1), m.group(2).strip()
+        if k == "center":
+            data["center_label"] = v
+        elif k == "connect":
+            data["connect"] = v.lower() not in {"false", "no", "0"}
+        elif k == "foundation":
+            parts = [p.strip() for p in v.split("|")]
+            fnd = {"title": parts[0]}
+            if len(parts) > 1 and parts[1]:
+                fnd["body"] = parts[1]
+            data["foundation"] = fnd
+        else:
+            data[k] = v
+        return True
+
+    if variant == "steps":
+        nodes = []
+        for ln in lines:
+            if _consume_kv(ln):
+                continue
+            s = re.sub(r"^\s*[-*]\s+", "", ln)
+            s, is_accent = _strip_accent_flag(s)
+            s, tone = _strip_tone_flag(s)
+            parts = [p.strip() for p in s.split("|")]
+            node = {}
+            if is_accent:
+                node["accent"] = True
+            if tone == "muted":
+                node["tone"] = "muted"
+            # Detect items: a ; b ; c in any trailing segment
+            cleaned = []
+            for p in parts:
+                if p.lower().startswith("items:"):
+                    raw_items = p[6:].strip()
+                    node["items"] = [it.strip() for it in raw_items.split(";") if it.strip()]
+                else:
+                    cleaned.append(p)
+            if len(cleaned) == 1:
+                node["title"] = cleaned[0]
+            elif len(cleaned) == 2:
+                node["title"], node["body"] = cleaned[0], cleaned[1].replace("\\n", "\n")
+            elif len(cleaned) == 3:
+                node["eyebrow"], node["title"] = cleaned[0], cleaned[1]
+                if "items" in node:
+                    node["body"] = cleaned[2].replace("\\n", "\n")
+                else:
+                    node["body"] = cleaned[2].replace("\\n", "\n")
+            elif len(cleaned) >= 4:
+                node["eyebrow"], node["title"], node["footer"], node["caption"] = (
+                    cleaned[0],
+                    cleaned[1],
+                    cleaned[2],
+                    cleaned[3],
+                )
+            nodes.append(node)
+        data["nodes"] = nodes
+
+    elif variant == "boundary":
+        zones = []
+        current = None
+        for ln in lines:
+            if _consume_kv(ln):
+                continue
+            zm = re.match(r"^\[(.+)\]$", ln.strip())
+            if zm:
+                header = zm.group(1).strip()
+                header, is_accent = _strip_accent_flag(header)
+                header, flag = _strip_tone_flag(header)
+                current = {"title": header, "items": []}
+                if is_accent:
+                    current["accent"] = True
+                if flag == "divided":
+                    current["style"] = "divided"
+                    current["tone"] = "white"
+                elif flag in {"muted", "paper_2"}:
+                    current["tone"] = "paper_2"
+                elif flag == "white":
+                    current["tone"] = "white"
+                zones.append(current)
+                continue
+            if current is not None:
+                s = re.sub(r"^\s*[-*]\s+", "", ln)
+                parts = [p.strip() for p in s.split("|")]
+                item = {"title": parts[0]}
+                if len(parts) > 1 and parts[1]:
+                    item["body"] = parts[1].replace("\\n", "\n")
+                current["items"].append(item)
+        data["zones"] = zones
+
+    elif variant == "pipeline":
+        stages = []
+        for ln in lines:
+            if _consume_kv(ln):
+                continue
+            s = re.sub(r"^\s*[-*]\s+", "", ln)
+            s, is_accent = _strip_accent_flag(s)
+            parts = [p.strip() for p in s.split("|")]
+            stg = {}
+            if is_accent:
+                stg["accent"] = True
+            if len(parts) == 2:
+                stg["title"], stg["slot_value"] = parts[0], parts[1]
+            elif len(parts) == 3:
+                stg["eyebrow"], stg["title"], stg["slot_value"] = parts[0], parts[1], parts[2]
+            elif len(parts) >= 4:
+                stg["eyebrow"], stg["title"], stg["slot_label"], stg["slot_value"] = parts[:4]
+            stages.append(stg)
+        data["stages"] = stages
+
+    elif variant == "layers":
+        layers = []
+        for ln in lines:
+            if _consume_kv(ln):
+                continue
+            s = re.sub(r"^\s*[-*]\s+", "", ln)
+            s, is_accent = _strip_accent_flag(s)
+            s, tone = _strip_tone_flag(s)
+            parts = [p.strip() for p in s.split("|")]
+            layer = {}
+            if is_accent:
+                layer["accent"] = True
+            if tone == "muted":
+                layer["tone"] = "muted"
+            cleaned = []
+            for p in parts:
+                if p.lower().startswith("items:"):
+                    layer["items"] = [it.strip() for it in p[6:].split(";") if it.strip()]
+                else:
+                    cleaned.append(p)
+            if len(cleaned) == 1:
+                layer["title"] = cleaned[0]
+            elif len(cleaned) == 2:
+                if "items" in layer:
+                    layer["label"], layer["title"] = cleaned[0], cleaned[1]
+                else:
+                    layer["title"], layer["body"] = cleaned[0], cleaned[1]
+            elif len(cleaned) >= 3:
+                layer["label"], layer["title"], layer["body"] = cleaned[0], cleaned[1], cleaned[2]
+            layers.append(layer)
+        data["layers"] = layers
+
+    elif variant == "cycle":
+        nodes = []
+        for ln in lines:
+            if _consume_kv(ln):
+                continue
+            s = re.sub(r"^\s*[-*]\s+", "", ln)
+            s, is_accent = _strip_accent_flag(s)
+            parts = [p.strip() for p in s.split("|")]
+            node = {}
+            if is_accent:
+                node["accent"] = True
+            if len(parts) == 1:
+                node["title"] = parts[0]
+            elif len(parts) == 2:
+                node["title"], node["body"] = parts[0], parts[1]
+            elif len(parts) >= 3:
+                node["eyebrow"], node["title"], node["body"] = parts[0], parts[1], parts[2]
+            nodes.append(node)
+        data["nodes"] = nodes
+
+    data.setdefault("eyebrow", variant.upper())
+    validate_diagram(data, "presentation" if layout_name == "slides" else "document", f"diagram({variant})")
+    return data
+
+
+def _parse_metrics_block(body_text):
+    items = []
+    for ln in body_text.splitlines():
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        s = re.sub(r"^[-*]\s+", "", s)
+        parts = [p.strip() for p in s.split("|")]
+        if len(parts) >= 3:
+            items.append({"label": parts[0], "value": parts[1], "caption": parts[2]})
+        elif len(parts) == 2:
+            items.append({"label": parts[0], "value": parts[1], "caption": ""})
+    return items
+
+
+def _parse_dds_comment(line):
+    m = re.match(r"^\s*<!--\s*dds\s+(\{.*\})\s*-->\s*$", line)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(1))
+    except json.JSONDecodeError:
+        return {}
+
+
+def parse_markdown(md_text, layout_name):
+    """Parse Markdown (+ Obsidian callouts + DDS comments + diagram/metrics fences) into blocks."""
+    meta, body = _parse_frontmatter(md_text)
+    lines = body.splitlines()
+    blocks = []
+    i = 0
+    pending_dds = None
+    pending_eyebrow = None
+
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+
+        if not stripped:
+            i += 1
+            continue
+
+        # DDS semantic annotation comment
+        dds_meta = _parse_dds_comment(line)
+        if dds_meta is not None:
+            pending_dds = dds_meta
+            i += 1
+            continue
+
+        # Explicit eyebrow comment: <!-- eyebrow: WEEK 01 | ... -->
+        em = re.match(r"^\s*<!--\s*eyebrow\s*:\s*(.+?)\s*-->\s*$", line, re.I)
+        if em:
+            pending_eyebrow = em.group(1).strip()
+            i += 1
+            continue
+
+        # Skip any other HTML comment
+        if re.match(r"^\s*<!--.*-->\s*$", line):
+            i += 1
+            continue
+
+        # Page / slide break
+        if re.fullmatch(r"---+", stripped):
+            blocks.append({"kind": "pagebreak"})
+            pending_dds = None
+            i += 1
+            continue
+
+        # Fenced blocks (diagram, metrics, code)
+        fm = re.match(r"^```+\s*(.*)$", stripped)
+        if fm:
+            info = fm.group(1).strip()
+            fence_lines = []
+            i += 1
+            while i < len(lines) and not re.match(r"^```+\s*$", lines[i].strip()):
+                fence_lines.append(lines[i])
+                i += 1
+            if i < len(lines):
+                i += 1
+            content = "\n".join(fence_lines)
+            dm = re.match(r"^diagram\s+(steps|boundary|pipeline|layers|cycle)\b", info, re.I)
+            if dm:
+                blocks.append({"kind": "diagram", "data": parse_diagram_block(dm.group(1).lower(), content, layout_name)})
+            elif info.lower() == "metrics":
+                metrics = _parse_metrics_block(content)
+                if metrics:
+                    blocks.append({"kind": "metrics", "items": metrics})
+            else:
+                blocks.append({"kind": "code", "text": content})
+            pending_dds = None
+            continue
+
+        # Headings
+        hm = re.match(r"^(#{1,3})\s+(.+)$", stripped)
+        if hm:
+            level = len(hm.group(1))
+            raw_title = hm.group(2).strip()
+            eyebrow = pending_eyebrow
+            pending_eyebrow = None
+            if "::" in raw_title and level >= 2 and not eyebrow:
+                eb, rest = raw_title.split("::", 1)
+                eyebrow, raw_title = eb.strip(), rest.strip()
+            blocks.append({"kind": "heading", "level": level, "text": raw_title, "eyebrow": eyebrow})
+            pending_dds = None
+            i += 1
+            continue
+
+        # Blockquote / Obsidian Callout
+        if stripped.startswith(">"):
+            q_lines = []
+            while i < len(lines) and lines[i].strip().startswith(">"):
+                q_lines.append(re.sub(r"^\s*>\s?", "", lines[i]))
+                i += 1
+            first = q_lines[0].strip() if q_lines else ""
+            cm = re.match(r"^\[!([A-Za-z0-9_-]+)\]\s*(.*)$", first)
+            if cm:
+                ctype = cm.group(1).lower()
+                label = cm.group(2).strip() or ctype.upper()
+                q_body = "\n".join(q_lines[1:]).strip()
+                if ctype == "decision":
+                    blocks.append({"kind": "decision", "label": label, "body": q_body})
+                elif ctype == "hypothesis":
+                    blocks.append({"kind": "hypothesis", "label": label, "body": q_body})
+                else:
+                    blocks.append({"kind": "callout", "label": label, "body": q_body})
+            else:
+                if len(q_lines) >= 2 and q_lines[0].startswith("**") and q_lines[0].endswith("**"):
+                    label = q_lines[0].strip("* ").strip()
+                    q_body = "\n".join(q_lines[1:]).strip()
+                else:
+                    label = ""
+                    q_body = "\n".join(q_lines).strip()
+                blocks.append({"kind": "callout", "label": label, "body": q_body})
+            pending_dds = None
+            continue
+
+        # Pipe Table
+        if "|" in stripped and i + 1 < len(lines) and re.match(r"^\s*\|?[\s:-]+\|[\s|:-]*$", lines[i + 1].strip()):
+            def _split_row(r):
+                r = r.strip()
+                if r.startswith("|"):
+                    r = r[1:]
+                if r.endswith("|"):
+                    r = r[:-1]
+                return [c.strip() for c in r.split("|")]
+
+            header = _split_row(lines[i])
+            i += 2
+            rows = []
+            while i < len(lines) and lines[i].strip() and "|" in lines[i]:
+                row = _split_row(lines[i])
+                if len(row) < len(header):
+                    row += [""] * (len(header) - len(row))
+                rows.append(row[: len(header)])
+                i += 1
+            blocks.append({"kind": "table", "columns": header, "rows": rows})
+            pending_dds = None
+            continue
+
+        # Checklist or Bullet List
+        if re.match(r"^[-*]\s+\[[ xX]\]\s+", stripped):
+            items = []
+            while i < len(lines) and re.match(r"^\s*[-*]\s+\[[ xX]\]\s+", lines[i]):
+                checked = bool(re.match(r"^\s*[-*]\s+\[[xX]\]", lines[i]))
+                txt = re.sub(r"^\s*[-*]\s+\[[ xX]\]\s+", "", lines[i]).strip()
+                items.append((checked, txt))
+                i += 1
+            blocks.append({"kind": "checklist", "items": items})
+            pending_dds = None
+            continue
+
+        if re.match(r"^([-*]|\d+\.)\s+", stripped):
+            items = []
+            ordered = bool(re.match(r"^\d+\.\s+", stripped))
+            while i < len(lines) and re.match(r"^\s*([-*]|\d+\.)\s+", lines[i]):
+                txt = re.sub(r"^\s*([-*]|\d+\.)\s+", "", lines[i]).strip()
+                items.append(txt)
+                i += 1
+            blocks.append({"kind": "list", "ordered": ordered, "items": items})
+            pending_dds = None
+            continue
+
+        # Normal paragraph (may carry DDS semantic annotation!)
+        p_lines = []
+        while i < len(lines):
+            cur = lines[i].strip()
+            if (
+                not cur
+                or cur.startswith("#")
+                or cur.startswith(">")
+                or cur.startswith("```")
+                or re.fullmatch(r"---+", cur)
+                or re.match(r"^([-*]|\d+\.)\s+", cur)
+                or re.match(r"^<!--", cur)
+                or ("|" in cur and i + 1 < len(lines) and re.match(r"^\s*\|?[\s:-]+\|[\s|:-]*$", lines[i + 1].strip()))
+            ):
+                break
+            p_lines.append(cur)
+            i += 1
+        para_text = " ".join(p_lines)
+
+        # Promote DDS-annotated paragraphs automatically!
+        if pending_dds:
+            sems = set(pending_dds.get("semantic", []) or [])
+            pres = str(pending_dds.get("presentation", "")).lower()
+            if sems & DDS_DECISION_SEMANTICS or pres == "decision":
+                blocks.append({"kind": "decision", "label": "결정", "body": para_text})
+            elif sems & DDS_HYPOTHESIS_SEMANTICS:
+                lbl = next(iter(sems & DDS_HYPOTHESIS_SEMANTICS))
+                blocks.append({"kind": "hypothesis", "label": lbl, "body": para_text})
+            elif sems & DDS_CALLOUT_SEMANTICS or pres == "callout":
+                lbl = next(iter(sems & DDS_CALLOUT_SEMANTICS), "참고")
+                blocks.append({"kind": "callout", "label": lbl, "body": para_text})
+            else:
+                blocks.append({"kind": "paragraph", "text": para_text})
+            pending_dds = None
+        else:
+            blocks.append({"kind": "paragraph", "text": para_text})
+
+    return meta, blocks
+
+
+def _smart_col_widths(columns, rows, total_w):
+    def _visual_len(s):
+        return sum(1.7 if ord(ch) > 127 else 1.0 for ch in s)
+
+    n = len(columns)
+    scores = []
+    for c_idx in range(n):
+        col_lens = [_visual_len(columns[c_idx]) * 1.1] + [_visual_len(r[c_idx]) for r in rows]
+        # Blend median-ish and max so one long cell doesn't crush other columns
+        scores.append(max(8.0, min(65.0, (max(col_lens) + sum(col_lens) / len(col_lens)) * 0.5)))
+    total_s = sum(scores)
+    raw = [total_w * (s / total_s) for s in scores]
+    min_w = total_w * max(0.11, 0.45 / n)
+    clamped = [max(min_w, w) for w in raw]
+    scale = total_w / sum(clamped)
+    return [w * scale for w in clamped]
+
+
+def blocks_to_flowables(meta, blocks, tokens, style, content_width, presentation):
+    c = tokens["color"]
+    gap = tokens["spacing"]["presentation_row_gap" if presentation else "document_row_gap"]
+    col_gap = tokens["spacing"]["column_gap"]
+    story = []
+
+    # Optional frontmatter cover header
+    if meta.get("title"):
+        if meta.get("eyebrow"):
+            story.append(Paragraph(inline_md(meta["eyebrow"]), style["eyebrow"]))
+        story.append(Paragraph(inline_md(meta["title"]), style["h1"]))
+        if meta.get("subtitle"):
+            story.append(Paragraph(inline_md(meta["subtitle"]), style["subtitle"]))
+        story.append(Spacer(1, gap * 0.6))
+
+    idx = 0
+    while idx < len(blocks):
+        blk = blocks[idx]
+        kind = blk["kind"]
+
+        if kind == "pagebreak":
+            story.append(PageBreak())
+            idx += 1
+            continue
+
+        if kind == "heading":
+            h_flow = []
+            if blk.get("eyebrow"):
+                h_flow.append(Paragraph(inline_md(blk["eyebrow"]), style["eyebrow"]))
+            st_key = {1: "h1", 2: "h2", 3: "h3"}.get(blk["level"], "h3")
+            h_flow.append(Paragraph(inline_md(blk["text"]), style[st_key]))
+            story.append(KeepTogether(h_flow))
+            story.append(Spacer(1, gap * 0.35))
+            idx += 1
+            continue
+
+        if kind == "paragraph":
+            story.append(Paragraph(inline_md(blk["text"], c["primary"]), style["body"]))
+            story.append(Spacer(1, gap * 0.7))
+            idx += 1
+            continue
+
+        if kind == "callout":
+            children = []
+            if blk.get("label"):
+                children.append(Paragraph(inline_md(blk["label"]), style["callout_label"]))
+            if blk.get("body"):
+                children.append(Paragraph(inline_md(blk["body"], c["primary"]), style["body"]))
+            story.append(AccentBlock(children, tokens, c["accent"]))
+            story.append(Spacer(1, gap))
+            idx += 1
+            continue
+
+        if kind == "decision":
+            tbl = Table(
+                [[Paragraph(inline_md(blk["label"]), style["badge_label"]), Paragraph(inline_md(blk["body"], c["primary"]), style["body_cell"])]],
+                colWidths=[content_width * 0.17, content_width * 0.83],
+            )
+            tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (0, 0), _hex(c["primary"])),
+                ("BACKGROUND", (1, 0), (1, 0), _hex(c["white"])),
+                ("BOX", (0, 0), (-1, -1), tokens["border_width"], _hex(c["primary"])),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                ("TOPPADDING", (0, 0), (-1, -1), 8),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+            ]))
+            story.append(tbl)
+            story.append(Spacer(1, gap))
+            idx += 1
+            continue
+
+        if kind == "hypothesis":
+            tbl = Table(
+                [[Paragraph(inline_md(blk["label"]), style["hypo_label"]), Paragraph(inline_md(blk["body"], c["primary"]), style["body_cell"])]],
+                colWidths=[content_width * 0.24, content_width * 0.76],
+            )
+            tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), _hex(c["surface_accent"])),
+                ("BOX", (0, 0), (-1, -1), tokens["border_width"], _hex(c["accent"])),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                ("TOPPADDING", (0, 0), (-1, -1), 8),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+            ]))
+            story.append(tbl)
+            story.append(Spacer(1, gap))
+            idx += 1
+            continue
+
+        if kind == "metrics":
+            items = blk["items"][:3]
+            n = len(items)
+            usable = content_width - col_gap * (n - 1)
+            cw = usable / n
+            cards = []
+            for item in items:
+                parts = [
+                    Paragraph(inline_md(item["label"]), style["metric_label"]),
+                    Paragraph(inline_md(item["value"]), style["metric"]),
+                ]
+                if item.get("caption"):
+                    parts.append(Paragraph(inline_md(item["caption"]), style["metric_caption"]))
+                cards.append(AccentBlock(parts, tokens, c["primary"]))
+            grid = Table([cards], colWidths=[cw] * n, hAlign="LEFT")
+            grid.setStyle(TableStyle([
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                ("COLSPACING", (0, 0), (-1, -1), col_gap),
+            ]))
+            story.append(grid)
+            story.append(Spacer(1, gap))
+            idx += 1
+            continue
+
+        if kind == "table":
+            header = [Paragraph(inline_md(v), style["table_header"]) for v in blk["columns"]]
+            rows = [[Paragraph(inline_md(v, c["primary"]), style["small"]) for v in r] for r in blk["rows"]]
+            col_ws = _smart_col_widths(blk["columns"], blk["rows"], content_width)
+            tbl = Table([header] + rows, colWidths=col_ws, repeatRows=1)
+            tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), _hex(c["primary"])),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [_hex(c["white"]), _hex(c["surface"])]),
+                ("GRID", (0, 0), (-1, -1), tokens["border_width"], _hex(c["border"])),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]))
+            story.append(tbl)
+            story.append(Spacer(1, gap))
+            idx += 1
+            continue
+
+        if kind == "list":
+            for l_idx, item in enumerate(blk["items"]):
+                prefix = f"{l_idx + 1}. " if blk.get("ordered") else "• "
+                story.append(Paragraph(prefix + inline_md(item, c["primary"]), style["body"]))
+            story.append(Spacer(1, gap * 0.7))
+            idx += 1
+            continue
+
+        if kind == "checklist":
+            items = blk["items"]
+            rows = []
+            for r_idx in range(0, len(items), 2):
+                pair = []
+                for sub in items[r_idx : r_idx + 2]:
+                    mark = "&#9745; " if sub[0] else "&#9633; "
+                    pair.append(Paragraph(mark + inline_md(sub[1], c["primary"]), style["small"]))
+                if len(pair) == 1:
+                    pair.append(Paragraph("", style["small"]))
+                rows.append(pair)
+            tbl = Table(rows, colWidths=[content_width * 0.5, content_width * 0.5])
+            tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), _hex(c["surface"])),
+                ("GRID", (0, 0), (-1, -1), tokens["border_width"], _hex(c["border"])),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ]))
+            story.append(tbl)
+            story.append(Spacer(1, gap))
+            idx += 1
+            continue
+
+        if kind == "diagram":
+            ddata = blk["data"]
+            items = []
+            if ddata.get("title"):
+                items.append(Paragraph(inline_md(ddata["title"]), style["h3"]))
+            items.append(DiagramFlowable(ddata, tokens, presentation=presentation))
+            story.append(KeepTogether(items))
+            story.append(Spacer(1, gap))
+            idx += 1
+            continue
+
+        if kind == "code":
+            tbl = Table([[Paragraph(escape(blk["text"]).replace("\n", "<br/>"), style["small"])]], colWidths=[content_width])
+            tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), _hex(c["surface"])),
+                ("BOX", (0, 0), (-1, -1), tokens["border_width"], _hex(c["border"])),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ]))
+            story.append(tbl)
+            story.append(Spacer(1, gap))
+            idx += 1
+            continue
+
+        idx += 1
+
+    return story
+
+
+def render_markdown_pdf(md_path, skin_path, layout_name, output_path, font_dir, expect_pages=None, export_png_dir=None, png_dpi=144):
+    tokens, layout = load_ttl_skin(skin_path, layout_name)
+    presentation = layout["name"] == "presentation"
+    register_fonts(tokens, font_dir)
+    style = build_styles(tokens, presentation)
+
+    md_text = md_path.read_text(encoding="utf-8")
+    meta, blocks = parse_markdown(md_text, layout_name)
+
+    # Derive doc title from frontmatter or first H1
+    doc_title = meta.get("title")
+    if not doc_title:
+        for b in blocks:
+            if b["kind"] == "heading" and b["level"] == 1:
+                doc_title = b["text"]
+                break
+    doc_title = doc_title or md_path.stem
+
+    page_size = WIDESCREEN if layout["canvas"]["kind"] == "widescreen" else (
+        landscape(A4) if layout["canvas"]["orientation"] == "landscape" else A4
+    )
+    width, height = page_size
+    m = layout["margins_mm"]
+    left, right, top, bottom = [m[k] * mm for k in ("left", "right", "top", "bottom")]
+    reg = layout["regions_mm"]
+    content_width = width - left - right
+    header_h = reg["header"] if presentation else 0
+    frame = Frame(
+        left,
+        bottom + reg["footer"] * mm,
+        content_width,
+        height - top - bottom - (header_h + reg["footer"]) * mm,
+        leftPadding=0,
+        rightPadding=0,
+        topPadding=0,
+        bottomPadding=0,
+    )
+
+    footer_left = meta.get("footer_left") or meta.get("footer_title") or doc_title
+    footer_right = meta.get("footer_right") if "footer_right" in meta else (meta.get("date") or tokens["footer"].get("confidentiality", ""))
+
+    def chrome(canvas, doc):
+        canvas.saveState()
+        c = tokens["color"]
+        if presentation:
+            canvas.setFont("DS-Semibold", 7.4)
+            canvas.setFillColor(_hex(c["muted"]))
+            canvas.drawString(left, height - top + 3.5 * mm, doc_title)
+        y = bottom - 2.5 * mm
+        canvas.setFont("DS-Regular", 6.8)
+        canvas.setFillColor(_hex(c["muted"]))
+        canvas.drawString(left, y, footer_left)
+        right_txt = f"{footer_right}  |  {doc.page}" if footer_right else str(doc.page)
+        canvas.drawRightString(width - right, y, right_txt)
+        canvas.restoreState()
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    doc = BaseDocTemplate(
+        str(output_path),
+        pagesize=page_size,
+        leftMargin=left,
+        rightMargin=right,
+        topMargin=top,
+        bottomMargin=bottom,
+        title=doc_title,
+    )
+    doc.addPageTemplates(PageTemplate(id=layout["name"], frames=[frame], onPage=chrome))
+    story = blocks_to_flowables(meta, blocks, tokens, style, content_width, presentation)
+    doc.build(story)
+
+    count = len(PdfReader(str(output_path)).pages)
+    if expect_pages is not None and count != expect_pages:
+        output_path.unlink(missing_ok=True)
+        raise RuntimeError(f"Expected {expect_pages} pages, got {count}.")
+    print(output_path.resolve())
+
+    if export_png_dir is not None:
+        export_png_dir.mkdir(parents=True, exist_ok=True)
+        prefix = export_png_dir / output_path.stem
+        subprocess.run(["pdftoppm", "-png", "-r", str(png_dpi), str(output_path), str(prefix)], check=True)
+        for png in sorted(export_png_dir.glob(f"{output_path.stem}-*.png")):
+            print(png.resolve())
+
+
+def main():
+    a = parse_args()
+    render_markdown_pdf(
+        a.input,
+        a.skin,
+        a.layout,
+        a.output,
+        a.font_dir,
+        a.expect_pages,
+        a.export_png_dir,
+        a.png_dpi,
+    )
+
+
+if __name__ == "__main__":
+    main()
