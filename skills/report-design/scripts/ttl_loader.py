@@ -100,6 +100,8 @@ def resolve_layout_path(spec):
     s = str(spec)
     if s in {"document", "doc"}:
         return ASSETS_DIR / "layout" / "document.ttl"
+    if s in {"document-landscape", "doc-landscape", "landscape"}:
+        return ASSETS_DIR / "layout" / "document-landscape.ttl"
     if s in {"slide", "slides", "presentation"}:
         return ASSETS_DIR / "layout" / "slide.ttl"
     p = Path(s)

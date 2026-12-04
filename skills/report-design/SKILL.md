@@ -12,6 +12,7 @@ Take a Markdown (`.md`) file as the source of truth — whether a plain Obsidian
 ## Architecture (`{layout, theme}.ttl`)
 
 - **`assets/layout/document.ttl` (fixed)**: A4 portrait geometry + **hierarchical heading typography** (`H1 20.5pt > H2 13.5pt > H3 10.5pt > H4 9.5pt > Body 8.9pt > Small 7.6pt`). Enforces at most one `H1` and no skipped heading levels (`H1 → H3` or `H2 → H4` rejected).
+- **`assets/layout/document-landscape.ttl` (fixed)**: same as `document.ttl` on A4 landscape, for wide tables. Use `--layout landscape` (or `document-landscape`).
 - **`assets/layout/slide.ttl` (fixed)**: 16:9 widescreen geometry + **per-slide headline typography** (`Cover 28pt`, `SlideHeadline 20.5pt`, `Subhead 12.5pt`, `Lead 12pt` (first paragraph under a headline), `Body 10.5pt`, `Small 9pt`). Enforces **exactly one top headline (`#` or `##`) on every slide** separated by `---`.
 - **`assets/theme/{editorial,corporate}.ttl` (customisable)**: Declares **only** `rd:fontFamily`, document colors, diagram colors, and `rd:defaultFooterRight`. Themes cannot override typography or layout; `scripts/ttl_loader.py` enforces WCAG contrast ratios and rejects typography declarations inside theme files.
 
@@ -41,7 +42,11 @@ Take a Markdown (`.md`) file as the source of truth — whether a plain Obsidian
      --export-png-dir /absolute/path/slides-png \
      --png-dpi 144
    ```
-   `--layout` and `--theme` accept shorthand names (`document`/`slide`, `editorial`/`corporate`) or explicit `.ttl` paths. Pass `--font-dir /path/to/fonts` when `NotoSansKR-{Regular,SemiBold,Bold}.ttf` are outside `~/Library/Fonts`. Pass `--expect-pages N` to enforce exact page/slide count.
+   **Table cell merge** (off by default; `--table-merge auto` turns it on) a blank cell in a table's leading columns merges into the cell above (row span), so rows that continue a group can leave the group column empty. A blank cell merges only when every cell to its left in that row is also blank; a blank in a later column stays its own cell. Long runs are split into equal chunks of at most 6 rows so the table can still break across pages. Leave it off for tables whose first-column blanks mean "no value".
+   **Table column alignment** (off by default; `--table-align section` turns it on) similar tables inside one `#`/`##` section share column widths computed from all their rows. Tables are similar when they have the same column count and either the same header labels (ignoring parenthesized codes, spaces, case) or a similar content-length profile (each column's natural width share within 12% of the table width).
+   **Table grid** (off by default; `--table-grid 12` turns it on, valid 2..24): after sizing, every table's column lines snap to an N-cell grid across the text width, so tables with different column counts still share vertical lines. Each column keeps at least one cell; tables with more than 12 columns are not snapped.
+   **Page breaks**: a line `<!-- pagebreak -->` starts a new page (for example before each chapter).
+   `--layout` and `--theme` accept shorthand names (`document`/`landscape`/`slide`, `editorial`/`corporate`) or explicit `.ttl` paths. Pass `--font-dir /path/to/fonts` when `NotoSansKR-{Regular,SemiBold,Bold}.ttf` are outside `~/Library/Fonts`. Pass `--expect-pages N` to enforce exact page/slide count.
 4. **Visual verification (required)**: Convert to PNG (`--export-png-dir` or `pdftoppm -png -r 160`) and inspect every page. Confirm Korean glyphs, Document heading hierarchy or Slide headline prominence, color contrast, table widths, uniform diagram card heights, crisp arrows, and zero clipping.
 
 ## DDS integration

@@ -50,10 +50,16 @@ def parse_args():
     p = argparse.ArgumentParser(description="Render Markdown (.md) with {layout, theme}.ttl to A4 PDF or 16:9 slides.")
     p.add_argument("--input", "-i", required=True, type=Path, help="Input Markdown file (.md)")
     p.add_argument("--output", "-o", required=True, type=Path, help="Output PDF path")
-    p.add_argument("--layout", default="document", help="Layout name ('document'|'slide') or path to layout .ttl")
+    p.add_argument("--layout", default="document", help="Layout name ('document'|'landscape'|'slide') or path to layout .ttl")
     p.add_argument("--theme", default="editorial", help="Theme name ('editorial'|'corporate') or path to theme .ttl")
     p.add_argument("--font-dir", default=Path.home() / "Library/Fonts", type=Path)
     p.add_argument("--expect-pages", type=int)
+    p.add_argument("--table-align", choices=["section", "off"], default="off",
+                   help="section: tables with the same header labels in one H1/H2 section share column widths; off: size each table alone")
+    p.add_argument("--table-grid", type=int, default=0,
+                   help="Snap table column lines to N equal grid cells across the text width (0 = off)")
+    p.add_argument("--table-merge", choices=["auto", "off"], default="off",
+                   help="auto: merge leading blank table cells into the cell above (row span); off: keep every cell")
     p.add_argument("--export-png-dir", type=Path, help="Optional directory for per-page PNG export")
     p.add_argument("--png-dpi", type=int, default=144, help="PNG DPI (144 = exact 1920x1080 for 16:9 slides)")
     return p.parse_args()
@@ -834,6 +840,116 @@ def validate_structure(meta, blocks, mode):
                 )
 
 
+TABLE_MERGE = False
+SPAN_MAX_ROWS = 6  # a merged block never spans more rows than this
+
+
+def _leading_blank_spans(rows):
+    """Vertical SPAN commands for leading blank cells (row index offset +1 for header).
+
+    A blank cell merges into the cell above only when every cell to its left in the
+    same row is blank too, so only hierarchical leading columns merge; a blank value
+    in a later column (meaning "no value") stays as its own cell.
+    """
+    cmds = []
+    ncol = max((len(r) for r in rows), default=0)
+    for j in range(ncol):
+        start = None
+        for i, r in enumerate(rows + [None]):
+            cont = (
+                r is not None and i > 0
+                and all(not str(r[k]).strip() for k in range(min(j + 1, len(r))))
+            )
+            if cont:
+                if start is None:
+                    start = i - 1
+            elif start is not None:
+                # chunk long runs so a spanned block can still break across pages
+                # split into equal chunks (never a lone 1-row remainder left unmerged)
+                n = i - start
+                parts = -(-n // SPAN_MAX_ROWS)
+                a = start
+                for k in range(parts):
+                    size = n // parts + (1 if k < n % parts else 0)
+                    if size > 1:
+                        cmds.append(("SPAN", (j, a + 1), (j, a + size)))
+                    a += size
+                start = None
+    return cmds
+
+
+TABLE_ALIGN = False
+ALIGN_TOLERANCE = 0.12  # max per-column width-share gap for tables to count as alike
+
+
+def _header_key(columns):
+    """Normalized header labels: drop parenthesized codes, spaces and case."""
+    return tuple(re.sub(r"\s+|\(.*?\)", "", str(c)).lower() for c in columns)
+
+
+def _align_section_tables(blocks, total_w):
+    """Give similar tables inside one section (H1/H2) the same column widths.
+
+    Tables are alike when they have the same column count and either the same header
+    labels or a similar content-length profile (each column's natural width share
+    differs by at most ALIGN_TOLERANCE of the table width). Alike tables are sized
+    once from all their rows, so their column lines match.
+    """
+    sections, cur = [], []
+    for blk in blocks:
+        if blk["kind"] == "heading" and blk["level"] <= 2:
+            sections.append(cur)
+            cur = []
+        elif blk["kind"] == "table":
+            cur.append(blk)
+    sections.append(cur)
+    for tables in sections:
+        clusters = []  # [ncols, header_key, shares, members]
+        for t in tables:
+            n = len(t["columns"])
+            shares = [w / total_w for w in _smart_col_widths(t["columns"], t["rows"], total_w)]
+            key = _header_key(t["columns"])
+            for cl in clusters:
+                if cl[0] == n and (cl[1] == key or max(abs(a - b) for a, b in zip(cl[2], shares)) <= ALIGN_TOLERANCE):
+                    cl[3].append(t)
+                    break
+            else:
+                clusters.append([n, key, shares, [t]])
+        for _, _, _, members in clusters:
+            if len(members) < 2:
+                continue
+            rows = [r for t in members for r in t["rows"]]
+            widths = _smart_col_widths(members[0]["columns"], rows, total_w)
+            for t in members:
+                t["col_widths"] = widths
+
+
+TABLE_GRID = 0  # column lines snap to this many equal grid cells across the text width (0 = off)
+
+
+def _snap_to_grid(widths, total_w, cells):
+    """Move each column boundary to the nearest grid line so tables share vertical lines.
+
+    Every column keeps at least one grid cell; tables with more columns than cells
+    are left as they are.
+    """
+    n = len(widths)
+    if not cells or n > cells or n < 2:
+        return widths
+    unit = total_w / cells
+    acc, bounds = 0.0, []
+    for w in widths[:-1]:
+        acc += w
+        bounds.append(round(acc / unit))
+    # keep boundaries strictly increasing with room for the remaining columns
+    for k in range(n - 1):
+        lo = (bounds[k - 1] if k else 0) + 1
+        hi = cells - (n - 1 - k)
+        bounds[k] = min(max(bounds[k], lo), hi)
+    edges = [0] + bounds + [cells]
+    return [(edges[k + 1] - edges[k]) * unit for k in range(n)]
+
+
 def _smart_col_widths(columns, rows, total_w):
     def _visual_len(s):
         return sum(1.7 if ord(ch) > 127 else 1.0 for ch in s)
@@ -919,6 +1035,8 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
         pin_last = boxed and len(flat) > 1 and isinstance(flat[-1], AccentBlock)
         return FlowableStack(flat, tokens, boxed=boxed, pad=pad, top_rule_color=top_rule, pin_last=pin_last)
 
+    if TABLE_ALIGN:
+        _align_section_tables(blocks, content_width)
     slide_index = 1
     prev = None
     for blk in blocks:
@@ -1040,9 +1158,11 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
         if kind == "table":
             header = [Paragraph(inline_md(v), style["table_header"]) for v in blk["columns"]]
             rows = [[Paragraph(inline_md(v, c["primary"]), style["small"]) for v in r] for r in blk["rows"]]
-            col_ws = _smart_col_widths(blk["columns"], blk["rows"], content_width)
+            col_ws = blk.get("col_widths") or _smart_col_widths(blk["columns"], blk["rows"], content_width)
+            col_ws = _snap_to_grid(col_ws, content_width, TABLE_GRID)
             tbl = Table([header] + rows, colWidths=col_ws, repeatRows=1)
-            tbl.setStyle(TableStyle([
+            spans = _leading_blank_spans(blk["rows"]) if TABLE_MERGE else []
+            tbl.setStyle(TableStyle(spans + [
                 ("BACKGROUND", (0, 0), (-1, 0), _hex(c["primary"])),
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [_hex(c["white"]), _hex(c["surface"])]),
                 ("GRID", (0, 0), (-1, -1), tokens["border_width"], _hex(c["border"])),
@@ -1052,6 +1172,12 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 ("TOPPADDING", (0, 0), (-1, -1), 5),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
             ]))
+            if spans:
+                # paint each merged cell with its first row's stripe so zebra bands don't cut through it
+                stripes = [_hex(c["white"]), _hex(c["surface"])]
+                tbl.setStyle(TableStyle([
+                    ("BACKGROUND", a, b, stripes[(a[1] - 1) % 2]) for _, a, b in spans
+                ]))
             story.append(tbl)
             story.append(Spacer(1, gap))
             continue
@@ -1367,6 +1493,14 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
 
 def main():
     a = parse_args()
+    global TABLE_MERGE
+    TABLE_MERGE = a.table_merge == "auto"
+    global TABLE_GRID
+    if a.table_grid != 0 and not 2 <= a.table_grid <= 24:
+        raise SystemExit("--table-grid must be 0 (off) or 2..24")
+    TABLE_GRID = a.table_grid
+    global TABLE_ALIGN
+    TABLE_ALIGN = a.table_align == "section"
     render_markdown_pdf(
         a.input,
         a.layout,
