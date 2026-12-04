@@ -1036,7 +1036,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
         if kind == "columns":
             ncols = max(2, min(3, blk["ncols"]))
             cells = blk["cells"][:ncols]
-            eff_gap = max(col_gap, 20.0) if presentation else col_gap
+            eff_gap = max(col_gap, 30.0) if presentation else max(col_gap, 16.0)
             usable = content_width - eff_gap * (len(cells) - 1)
             cw = usable / len(cells)
             pad = 16.0 if presentation else 10.0
@@ -1073,7 +1073,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
 
         if kind == "grid2x2":
             cells = blk["cells"]
-            eff_gap = max(col_gap, 20.0) if presentation else col_gap
+            eff_gap = max(col_gap, 30.0) if presentation else max(col_gap, 16.0)
             cw = (content_width - eff_gap) / 2.0
             pad = 18.0 if presentation else 12.0
             stacks = [_build_cell(cell_md, cw, boxed=True, pad=pad, top_rule=c["primary"]) for cell_md in cells]
