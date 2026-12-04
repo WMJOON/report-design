@@ -29,6 +29,34 @@ DDS (.ttl) ─▶ render.py ─▶ Markdown (.md) [또는 일반 Obsidian .md]
 | :---: | :---: |
 | ![Slide 3](docs/samples/sample-slides-16x9-3.png) | ![Slide 4](docs/samples/sample-slides-16x9-4.png) |
 
+## `diagram-design` 기반 벡터 다이어그램 철학
+
+`report-design`은 [**cathrynlavery/diagram-design**](https://github.com/cathrynlavery/diagram-design)의 에디토리얼 다이어그램 문법과 시각 원칙을 ReportLab 네이티브 벡터 엔진으로 구현해 활용합니다.
+
+- **그림자·그라데이션 없는 플랫 기하 구조**: 중립 `diagramPaper`(`#F5F5F5`), `diagramInk`(`#2D3142`), `diagramMuted`(`#4F5D75`)로 구조를 표현하고, 불필요한 장식 요소를 제거해 목표 밀도 4/10을 유지합니다.
+- **강조 색상 절제(1~2노드 제한)**: `diagramAccent`(`#BF4520`)는 다이어그램당 최대 1~2개의 핵심 노드(`*`)에만 허용하며, 검증기가 초과 사용을 자동 차단합니다.
+- **한글 타이포·테마 일체화**: 외부 SVG/브라우저 캡처 없이 ReportLab 벡터 도형과 `Noto Sans KR`로 직접 조판되므로 A4 인쇄물과 16:9 슬라이드(`1920×1080`) 모두에서 선명한 벡터 품질을 유지합니다.
+
+## 레퍼런스 & 예시 모음
+
+### 레퍼런스 가이드 (`skills/report-design/references/`)
+
+| 문서 | 다루는 내용 |
+|---|---|
+| [markdown-guide.md](skills/report-design/references/markdown-guide.md) | Markdown 문법 매핑, `{layout, theme}.ttl` 계약, Document Heading / Slide Headline 규칙 |
+| [diagram-grammar.md](skills/report-design/references/diagram-grammar.md) | `steps`, `boundary`, `pipeline`, `layers`, `cycle` 펜스 DSL 문법 및 16:9 스케일 규칙 |
+| [diagram-catalog.md](skills/report-design/references/diagram-catalog.md) | 표 vs 다이어그램 선택 기준과 `diagram-design` 스타일 12종 실전 레시피 |
+| [slide-patterns.md](skills/report-design/references/slide-patterns.md) | 16:9 발표 슬라이드 구성 6대 아키타입 템플릿 |
+| [theme-customization.md](skills/report-design/references/theme-customization.md) | 커스텀 `.ttl` 컬러 테마 작성법, WCAG 대비비 규칙, 복사 가능한 프리셋 |
+| [dds-integration.md](skills/report-design/references/dds-integration.md) | `document-design-system`(DDS) `<!-- dds {...} -->` 주석 승격 및 Obsidian 문법 호환 가이드 |
+
+### 예시 템플릿 (`skills/report-design/examples/`)
+
+- [sample-handbook.md](skills/report-design/examples/sample-handbook.md) — A4 3페이지 종합 핸드북 (`steps`, `boundary`, `pipeline`, `layers`, `cycle`, 표, 체크리스트, DDS 결정문)
+- [sample-slides.md](skills/report-design/examples/sample-slides.md) — 16:9 4슬라이드 발표 덱 (`--layout slide` + `1920×1080` PNG 출력)
+- [sample-architecture-rfc.md](skills/report-design/examples/sample-architecture-rfc.md) — 기술 아키텍처 제안서 RFC (`corporate` 테마 + DDS 주석 + `boundary` + `layers` + `pipeline`)
+- [sample-weekly-brief.md](skills/report-design/examples/sample-weekly-brief.md) — 1페이지 주간 운영 브리프 (`metrics` + `steps` + `cycle` + 체크리스트)
+
 ## 주요 기능 (`v0.3.0`)
 
 - **직교 `{layout, theme}.ttl` 정본**:

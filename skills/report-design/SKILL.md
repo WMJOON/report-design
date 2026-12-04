@@ -50,4 +50,14 @@ When the input `.md` was rendered by `document-design-system` (`scripts/render.p
 - `Assumption`, `Claim`, `Hypothesis`, `DecisionQuestion` → accented `hypothesis` box
 - `Policy`, `Constraint`, `Risk`, `Rationale`, `Critique`, `UnresolvedIssue` → left-accent `callout`
 
-Keep bundled examples explicitly fictional and free of real client, company, product, project, or strategy content.
+## References & Examples
+
+Load only the reference needed for the current task:
+- [references/markdown-guide.md](references/markdown-guide.md) — Markdown syntax, heading/headline contracts, and `{layout, theme}.ttl` rules
+- [references/diagram-grammar.md](references/diagram-grammar.md) — exact DSL syntax for `steps`, `boundary`, `pipeline`, `layers`, `cycle`
+- [references/diagram-catalog.md](references/diagram-catalog.md) — `diagram-design` selection matrix and 12 copy-paste recipes
+- [references/slide-patterns.md](references/slide-patterns.md) — 16:9 slide deck composition archetypes (`--layout slide`)
+- [references/theme-customization.md](references/theme-customization.md) — custom `.ttl` color/font theme presets and WCAG rules
+- [references/dds-integration.md](references/dds-integration.md) — DDS `<!-- dds {...} -->` semantic promotion & Obsidian syntax mapping
+
+Keep bundled examples (`examples/sample-handbook.md`, `sample-slides.md`, `sample-architecture-rfc.md`, `sample-weekly-brief.md`) explicitly fictional and free of real client, company, product, project, or strategy content.
