@@ -221,34 +221,42 @@ class SlideHeaderFlowable(Flowable):
 class FlowableStack(Flowable):
     """Container for a vertical stack of flowables inside multi-column or 2x2 grid cells."""
 
-    def __init__(self, children, tokens, boxed=False):
+    def __init__(self, children, tokens, boxed=False, pad=12.0, min_height=None, top_rule_color=None):
         super().__init__()
         self.children = children
         self.tokens = tokens
         self.boxed = boxed
+        self.pad = pad if boxed else 0.0
+        self.min_height = min_height
+        self.top_rule_color = top_rule_color
         self.width = self.height = 0
 
     def wrap(self, avail_width, avail_height):
         self.width = avail_width
-        pad = 10.0 if self.boxed else 0.0
+        pad = self.pad
         inner = avail_width - 2 * pad
         h = 2 * pad
         for child in self.children:
             h += child.getSpaceBefore()
             _, ch = child.wrap(inner, avail_height)
             h += ch + child.getSpaceAfter()
+        if self.min_height and h < self.min_height:
+            h = self.min_height
         self.height = h
         return avail_width, h
 
     def draw(self):
         c = self.canv
-        pad = 10.0 if self.boxed else 0.0
+        pad = self.pad
         c.saveState()
         if self.boxed:
             c.setFillColor(_hex(self.tokens["color"]["surface"]))
             c.setStrokeColor(_hex(self.tokens["color"]["border"]))
             c.setLineWidth(0.6)
             c.rect(0, 0, self.width, self.height, stroke=1, fill=1)
+            if self.top_rule_color:
+                c.setFillColor(_hex(self.top_rule_color))
+                c.rect(0, self.height - 2.2, self.width, 2.2, stroke=0, fill=1)
         cursor = self.height - pad
         for child in self.children:
             cursor -= child.getSpaceBefore()
@@ -840,9 +848,10 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             story.append(Paragraph(inline_md(meta["subtitle"]), style["subtitle"]))
         story.append(Spacer(1, gap * 0.6))
 
-    def _build_cell(cell_md, cell_w, boxed=False):
+    def _build_cell(cell_md, cell_w, boxed=False, pad=12.0, top_rule=None):
         _, cblocks = parse_markdown(cell_md, mode)
-        raw_flows = blocks_to_flowables({}, cblocks, tokens, style, cell_w - (20.0 if boxed else 0.0), frame_height, mode, base_dir=base_dir)
+        inner_w = cell_w - (2 * pad if boxed else 0.0)
+        raw_flows = blocks_to_flowables({}, cblocks, tokens, style, inner_w, frame_height, mode, base_dir=base_dir)
         flat = []
         for f in raw_flows:
             if isinstance(f, KeepTogether):
@@ -851,7 +860,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 flat.append(f)
         while flat and isinstance(flat[-1], Spacer):
             flat.pop()
-        return FlowableStack(flat, tokens, boxed=boxed)
+        return FlowableStack(flat, tokens, boxed=boxed, pad=pad, top_rule_color=top_rule)
 
     slide_index = 1
     for blk in blocks:
@@ -1027,15 +1036,27 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
         if kind == "columns":
             ncols = max(2, min(3, blk["ncols"]))
             cells = blk["cells"][:ncols]
-            usable = content_width - col_gap * (len(cells) - 1)
+            eff_gap = max(col_gap, 20.0) if presentation else col_gap
+            usable = content_width - eff_gap * (len(cells) - 1)
             cw = usable / len(cells)
-            stacks = [_build_cell(cell_md, cw, boxed=False) for cell_md in cells]
+            pad = 16.0 if presentation else 10.0
+            stacks = []
+            for cell_md in cells:
+                has_diag = "```diagram" in cell_md or "````diagram" in cell_md
+                stacks.append(_build_cell(cell_md, cw, boxed=not has_diag, pad=pad, top_rule=c["primary"] if not has_diag else None))
+            # Equalize card heights across columns
+            max_h = max(st.wrap(cw, frame_height)[1] for st in stacks)
+            for st in stacks:
+                st.min_height = max_h
+                for child in st.children:
+                    if isinstance(child, DiagramFlowable):
+                        child.target_height = max_h
             row_cells = []
             row_widths = []
             for s_idx, st in enumerate(stacks):
                 if s_idx > 0:
                     row_cells.append("")
-                    row_widths.append(col_gap)
+                    row_widths.append(eff_gap)
                 row_cells.append(st)
                 row_widths.append(cw)
             grid = Table([row_cells], colWidths=row_widths, hAlign="LEFT")
@@ -1052,21 +1073,27 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
 
         if kind == "grid2x2":
             cells = blk["cells"]
-            cw = (content_width - col_gap) / 2.0
-            stacks = [_build_cell(cell_md, cw, boxed=True) for cell_md in cells]
+            eff_gap = max(col_gap, 20.0) if presentation else col_gap
+            cw = (content_width - eff_gap) / 2.0
+            pad = 18.0 if presentation else 12.0
+            stacks = [_build_cell(cell_md, cw, boxed=True, pad=pad, top_rule=c["primary"]) for cell_md in cells]
             while len(stacks) < 4:
                 stacks.append(FlowableStack([], tokens, boxed=False))
+            max_h = max(st.wrap(cw, frame_height)[1] for st in stacks)
+            for st in stacks:
+                if st.boxed:
+                    st.min_height = max_h
             rows = [
                 [stacks[0], "", stacks[1]],
                 [stacks[2], "", stacks[3]],
             ]
-            grid = Table(rows, colWidths=[cw, col_gap, cw], hAlign="LEFT")
+            grid = Table(rows, colWidths=[cw, eff_gap, cw], hAlign="LEFT")
             grid.setStyle(TableStyle([
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 0),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 0),
                 ("TOPPADDING", (0, 0), (-1, -1), 0),
-                ("BOTTOMPADDING", (0, 0), (-1, 0), col_gap),
+                ("BOTTOMPADDING", (0, 0), (-1, 0), eff_gap),
                 ("BOTTOMPADDING", (0, 1), (-1, 1), 0),
             ]))
             story.append(grid)
@@ -1109,6 +1136,68 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             continue
 
     return story
+
+
+def _expand_slides_to_fill(story, content_width, frame_height):
+    """Expand primary diagram or multi-column/2x2 grid on each content slide to fill available height."""
+    slides = [[]]
+    for f in story:
+        if isinstance(f, PageBreak):
+            slides.append([])
+        else:
+            slides[-1].append(f)
+
+    for sflows in slides:
+        if not sflows or not isinstance(sflows[0], SlideHeaderFlowable):
+            continue
+        header = sflows[0]
+        _, header_h = header.wrap(content_width, frame_height)
+        body = sflows[1:]
+        while body and isinstance(body[-1], Spacer):
+            body.pop()
+        if not body:
+            continue
+
+        body_h = 0.0
+        diagrams = []
+        grids = []
+        for f in body:
+            _, fh = f.wrap(content_width, frame_height) if not isinstance(f, KeepTogether) else (
+                content_width,
+                sum(c.getSpaceBefore() + c.wrap(content_width, frame_height)[1] + c.getSpaceAfter() for c in f._content),
+            )
+            body_h += f.getSpaceBefore() + fh + f.getSpaceAfter()
+            if isinstance(f, DiagramFlowable):
+                diagrams.append((f, fh))
+            elif isinstance(f, KeepTogether):
+                for c in f._content:
+                    if isinstance(c, DiagramFlowable):
+                        diagrams.append((c, c.wrap(content_width, frame_height)[1]))
+            elif isinstance(f, Table) and any(isinstance(cell, FlowableStack) for row in f._cellvalues for cell in row):
+                grids.append((f, fh))
+
+        avail_body_h = frame_height - header_h - 16.0
+        extra = avail_body_h - body_h
+        if extra <= 8.0:
+            continue
+
+        if diagrams:
+            diag, dh = diagrams[0]
+            diag.target_height = dh + extra
+        elif grids:
+            tbl, _ = grids[0]
+            nrows = len(tbl._cellvalues)
+            per_row = extra / nrows
+            for row in tbl._cellvalues:
+                stacks = [c for c in row if isinstance(c, FlowableStack)]
+                if not stacks:
+                    continue
+                row_h = max(st.height for st in stacks) + per_row
+                for st in stacks:
+                    st.min_height = row_h
+                    for child in st.children:
+                        if isinstance(child, DiagramFlowable):
+                            child.target_height = row_h
 
 
 def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir, expect_pages=None, export_png_dir=None, png_dpi=144):
@@ -1181,6 +1270,8 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
     )
     doc.addPageTemplates(PageTemplate(id=mode, frames=[frame], onPage=chrome))
     story = blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=md_path.parent)
+    if presentation:
+        _expand_slides_to_fill(story, content_width, frame_height)
     doc.build(story)
 
     count = len(PdfReader(str(output_path)).pages)

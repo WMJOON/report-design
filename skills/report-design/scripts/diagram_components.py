@@ -404,13 +404,14 @@ def _draw_stack(canvas, measured, x, top_y, gap):
 class DiagramFlowable(Flowable):
     """Self-measuring vector editorial diagram flowable for ReportLab."""
 
-    def __init__(self, data, tokens, presentation=False):
+    def __init__(self, data, tokens, presentation=False, target_height=None):
         super().__init__()
         self.data = data
         self.tokens = tokens
         self.dp = tokens["diagram_palette"]
         self.white = tokens["color"]["white"]
         self.presentation = presentation
+        self.target_height = target_height
         self.styles = _diagram_styles(self.dp, presentation)
         self.width = 0
         self.height = 0
@@ -418,14 +419,14 @@ class DiagramFlowable(Flowable):
 
     def wrap(self, avail_width, avail_height):
         self.width = avail_width
-        pad_x = 12.0 if not self.presentation else 18.0
-        pad_top = 10.0 if not self.presentation else 15.0
-        pad_bot = 11.0 if not self.presentation else 16.0
+        pad_x = 12.0 if not self.presentation else 20.0
+        pad_top = 10.0 if not self.presentation else 16.0
+        pad_bot = 11.0 if not self.presentation else 18.0
         inner_w = avail_width - 2 * pad_x
 
         eyebrow_p = _para(self.data["eyebrow"], self.styles["eyebrow"])
         _, eyebrow_h = eyebrow_p.wrap(inner_w, avail_height)
-        eyebrow_gap = 8.0 if not self.presentation else 12.0
+        eyebrow_gap = 8.0 if not self.presentation else 14.0
 
         variant = self.data["variant"]
         if variant == "steps":
@@ -441,14 +442,33 @@ class DiagramFlowable(Flowable):
         else:
             raise ValueError(f"Unsupported diagram variant: {variant}")
 
-        box_h = pad_top + eyebrow_h + eyebrow_gap + body_h + pad_bot
-
         cap_p = None
         cap_h = 0.0
         cap_gap = 5.0
         if self.data.get("caption"):
             cap_p = _para(self.data["caption"], self.styles["caption"])
             _, cap_h = cap_p.wrap(avail_width, avail_height)
+
+        box_h = pad_top + eyebrow_h + eyebrow_gap + body_h + pad_bot
+        natural_total = box_h + (cap_gap + cap_h if cap_p else 0.0)
+
+        if self.target_height and self.target_height > natural_total:
+            extra = self.target_height - natural_total
+            if variant == "steps":
+                detail["card_h"] += extra
+            elif variant == "boundary":
+                detail["zone_h"] += extra
+            elif variant == "pipeline":
+                detail["card_h"] += extra
+            elif variant == "layers":
+                per = extra / len(detail["layers"])
+                for linfo in detail["layers"]:
+                    linfo["tier_h"] += per
+            elif variant == "cycle":
+                detail["card_h"] += extra * 0.42
+                detail["v_gap"] += extra * 0.16
+            body_h += extra
+            box_h += extra
 
         self.height = box_h + (cap_gap + cap_h if cap_p else 0.0)
         self._layout = {
@@ -584,11 +604,16 @@ class DiagramFlowable(Flowable):
 
             _draw_box(canvas, cx, card_y, card_w, card_h, fill_c, stroke_c, sw)
 
-            cursor_y = body_top - c_pad_y
+            # Vertically center content when card is taller than natural content
+            content_span = item["top_h"] + ((6.0 + item["pills_h"]) if item["pills_m"] else 0.0)
+            if item["bot_m"]:
+                cursor_y = body_top - c_pad_y
+            else:
+                cursor_y = card_y + (card_h + content_span) / 2.0
             _draw_stack(canvas, item["top_m"], cx + c_pad_x, cursor_y, line_gap)
 
             if item["pills_m"]:
-                py = body_top - c_pad_y - item["top_h"] - 6.0
+                py = cursor_y - item["top_h"] - 6.0
                 for p, ph, box_ph, ppx, ppy in item["pills_m"]:
                     _draw_box(canvas, cx + c_pad_x, py - box_ph, card_w - 2 * c_pad_x, box_ph, self.white, dp["rule"], 0.5)
                     p.drawOn(canvas, cx + c_pad_x + ppx, py - box_ph + ppy)
@@ -791,9 +816,10 @@ class DiagramFlowable(Flowable):
         arrow_gap = detail["arrow_gap"]
         pad_x = detail["pad_x"]
         pad_y = detail["pad_y"]
-        div_y = body_top - pad_y - detail["max_top_h"] - detail["div_gap"] * 0.5
-        bot_top = div_y - detail["div_gap"] * 0.5
         card_y = body_top - card_h
+        div_y = card_y + card_h * 0.46
+        bot_top = div_y - detail["div_gap"] * 0.5
+        top_center_y = div_y + (body_top - div_y + detail["max_top_h"]) * 0.5
 
         stages = detail["stages"]
         for idx, info in enumerate(stages):
@@ -805,7 +831,7 @@ class DiagramFlowable(Flowable):
             sw = 1.2 if is_accent else 0.75
 
             _draw_box(canvas, cx, card_y, card_w, card_h, fill_c, stroke_c, sw)
-            _draw_stack(canvas, info["top_m"], cx + pad_x, body_top - pad_y, 2.5)
+            _draw_stack(canvas, info["top_m"], cx + pad_x, top_center_y, 2.5)
 
             canvas.saveState()
             canvas.setStrokeColor(_hex(dp["accent"] if is_accent else dp["rule"]))
