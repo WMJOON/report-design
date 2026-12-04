@@ -20,7 +20,7 @@ Take a Markdown (`.md`) file as the source of truth — whether a plain Obsidian
 
 1. **Read the source `.md`**: Understand narrative flow, tables, decisions, callouts, and where a visual diagram communicates structure better than prose.
 2. **Prepare the render-ready `.md`** (into a working copy unless asked to edit the original in place):
-   - **Document mode (`--layout document`)**: Maintain strict heading hierarchy (`#` once or frontmatter `title`, then `##` → `###` → `####`).
+   - **Document mode (`--layout document`)**: Maintain strict heading hierarchy (`#` once or frontmatter `title`, then `##` → `###` → `####`). `#####`/`######` render as H4. In table cells, `<br>` (also `<br/>`, `<br />`) breaks the line.
    - **Slide mode (`--layout slide`)**: Separate slides with `---`. Give **every slide** one crisp `#` or `##` headline (optionally `EYEBROW :: 슬라이드 헤드라인`), use `###` only for secondary subheads, and keep **one diagram per slide**.
    - Insert concise ```` ```diagram <variant> ```` (`steps`, `boundary`, `pipeline`, `layers`, `cycle`) and ```` ```metrics ```` blocks only where visual topology beats prose. Reserve focal accent (`*`) for **at most 1–2 nodes per diagram**. See [references/markdown-guide.md](references/markdown-guide.md) and [references/diagram-grammar.md](references/diagram-grammar.md).
 3. **Render with `scripts/render_md.py`**:

@@ -44,3 +44,13 @@
 | Page 1 · Metrics + Callout + Steps + Cycle + Checklist |
 | :---: |
 | ![Brief Page 1](samples/sample-weekly-brief-a4-1.png) |
+
+---
+
+## 5. A4 가로 표 샘플 (`--layout landscape`, `--table-merge auto --table-align section --table-grid 12`, [PDF 다운로드](samples/sample-landscape-a4.pdf))
+
+- 9열 비교표의 앞 열 빈 칸이 위 칸과 세로로 합쳐지고(`--table-merge auto`), 같은 절의 머리글이 같은 두 표가 칼럼 폭을 맞춥니다(`--table-align section`). 칼럼 선은 12칸 격자에 맞춥니다(`--table-grid 12`).
+
+| Page 1 · 9열 비교표 + 세로 병합 | Page 2 · 같은 머리글 표 2개 칼럼 폭 정렬 |
+| :---: | :---: |
+| ![Landscape Page 1](samples/sample-landscape-a4-1.png) | ![Landscape Page 2](samples/sample-landscape-a4-2.png) |

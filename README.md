@@ -4,9 +4,9 @@ Markdown(`.md`) 파일 하나로 **한국어 A4 보고서**와 **16:9 발표 슬
 
 글은 평소처럼 Markdown으로 쓰고, 흐름이나 구조를 보여 줄 곳에만 짧은 다이어그램 블록을 넣으면 됩니다. 글꼴 크기, 여백, 색상은 스킬이 정해진 규칙대로 맞춰 줍니다.
 
-| 16:9 슬라이드 | A4 문서 |
-| :---: | :---: |
-| ![슬라이드 예시](docs/samples/sample-slides-16x9-3.png) | ![A4 예시](docs/samples/sample-handbook-a4-1.png) |
+| 16:9 슬라이드 | A4 문서 | A4 가로 |
+| :---: | :---: | :---: |
+| ![슬라이드 예시](docs/samples/sample-slides-16x9-3.png) | ![A4 예시](docs/samples/sample-handbook-a4-1.png) | ![A4 가로 예시](docs/samples/sample-landscape-a4-1.png) |
 
 더 많은 출력 예시는 [`docs/` 샘플 모음](docs/README.md)에 있습니다.
 
@@ -100,6 +100,8 @@ uv run --with reportlab --with pypdf --with rdflib python3 skills/report-design/
 
 - `#`(또는 frontmatter의 `title`)은 문서 제목으로 **한 번만** 씁니다.
 - 그 아래는 `##` → `###` → `####` 순서로 내려갑니다. `##` 다음에 바로 `####`처럼 단계를 건너뛰면 렌더링 전에 알려 줍니다.
+- `#####`·`######`는 H4 모양으로 나옵니다.
+- 표 칸 안에서 줄을 바꾸려면 `<br>`을 씁니다.
 - `---`는 얇은 가로 구분선이 됩니다. 쪽을 넘기고 싶으면 `<!-- pagebreak -->`를 씁니다.
 - 제목이 쪽 맨 아래에 혼자 남지 않도록, 제목은 항상 다음 내용과 함께 넘어갑니다.
 
@@ -110,6 +112,7 @@ uv run --with reportlab --with pypdf --with rdflib python3 skills/report-design/
   - `--table-merge auto`: 표 앞쪽 열의 빈 칸을 위 칸과 세로로 합칩니다. 왼쪽 칸이 모두 빈 칸일 때만 합치고, 긴 묶음은 6행 이하의 같은 크기로 나눠 쪽을 넘길 수 있게 합니다. 첫 열 빈 칸이 "값 없음"을 뜻하는 표에는 쓰지 마세요.
   - `--table-align section`: 같은 `#`/`##` 절 안에서 칼럼 수가 같고 머리글이 같거나 칼럼별 폭 비율이 비슷한(12% 이내) 표들의 칼럼 폭을 맞춥니다.
   - `--table-grid 12`: 표의 칼럼 경계를 본문 폭을 N칸으로 나눈 격자선에 맞춰, 칼럼 수가 다른 표도 선이 같은 자리에 오게 합니다(2..24, 0은 끔).
+- 세 옵션을 모두 켠 가로 문서 예시: `skills/report-design/.venv/bin/python skills/report-design/scripts/render_md.py -i skills/report-design/examples/sample-landscape-table.md -o sample-landscape-a4.pdf --layout landscape --table-merge auto --table-align section --table-grid 12` ([샘플 PDF](docs/samples/sample-landscape-a4.pdf), [샘플 모음](docs/README.md))
 
 ### 16:9 슬라이드
 
@@ -241,6 +244,7 @@ center: 지속 자산화
 - `sample-architecture-rfc.md`: A4 2쪽 기술 제안서 (`corporate` 테마, 3단·2×2 카드)
 - `sample-weekly-brief.md`: A4 1쪽 주간 브리프 (지표, 단계 흐름, 순환 구조)
 - `sample-slides.md`: 16:9 6장 발표 자료 (표지, 리드 문단, 2단·3단·2×2, 파이프라인)
+- `sample-landscape-table.md`: A4 가로 2쪽 표 문서 (9열 비교표 세로 병합, 같은 머리글 표 2개 칼럼 폭 정렬)
 
 ## 디자인 원칙
 

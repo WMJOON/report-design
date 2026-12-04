@@ -133,6 +133,15 @@ def build_styles(tokens, mode):
     return base
 
 
+_CELL_BR = re.compile(r"<br\s*/?>", re.I)
+
+
+def table_cell_md(text, accent_hex=None):
+    """Table-cell inline Markdown: <br>, <br/>, <br /> (any case) become line breaks inside the cell."""
+    marked = _CELL_BR.sub("\x01BR\x01", text)
+    return inline_md(marked, accent_hex).replace("\x01BR\x01", "<br/>")
+
+
 def inline_md(text, accent_hex=None):
     """Convert inline Markdown (bold, italic, code, links, Obsidian wikilinks) to ReportLab XML."""
     text = re.sub(r"\[\[[^\]|]+\|([^\]]+)\]\]", r"\1", text)
@@ -658,9 +667,10 @@ def parse_markdown(md_text, mode):
             continue
 
         # Headings (# through ####)
-        hm = re.match(r"^(#{1,4})\s+(.+)$", stripped)
+        # ##### and ###### render as H4 (the deepest level the layout defines).
+        hm = re.match(r"^(#{1,6})\s+(.+)$", stripped)
         if hm:
-            level = len(hm.group(1))
+            level = min(len(hm.group(1)), 4)
             raw_title = hm.group(2).strip()
             eyebrow = pending_eyebrow
             pending_eyebrow = None
@@ -761,7 +771,10 @@ def parse_markdown(md_text, mode):
                 or re.match(r"^<!--", cur)
                 or ("|" in cur and i + 1 < len(lines) and re.match(r"^\s*\|?[\s:-]+\|[\s|:-]*$", lines[i + 1].strip()))
             ):
-                break
+                # Stop only after at least one line is taken; a first line that no earlier branch
+                # consumed (e.g. '#해시태그') becomes paragraph text so the loop always advances.
+                if p_lines:
+                    break
             p_lines.append(cur)
             i += 1
         para_text = " ".join(p_lines)
@@ -1156,8 +1169,8 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             continue
 
         if kind == "table":
-            header = [Paragraph(inline_md(v), style["table_header"]) for v in blk["columns"]]
-            rows = [[Paragraph(inline_md(v, c["primary"]), style["small"]) for v in r] for r in blk["rows"]]
+            header = [Paragraph(table_cell_md(v), style["table_header"]) for v in blk["columns"]]
+            rows = [[Paragraph(table_cell_md(v, c["primary"]), style["small"]) for v in r] for r in blk["rows"]]
             col_ws = blk.get("col_widths") or _smart_col_widths(blk["columns"], blk["rows"], content_width)
             col_ws = _snap_to_grid(col_ws, content_width, TABLE_GRID)
             tbl = Table([header] + rows, colWidths=col_ws, repeatRows=1)
