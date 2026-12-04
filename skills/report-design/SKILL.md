@@ -53,7 +53,8 @@ When the input `.md` was rendered by `document-design-system` (`scripts/render.p
 ## References & Examples
 
 Load only the reference needed for the current task:
-- [references/markdown-guide.md](references/markdown-guide.md) — Markdown syntax, heading/headline contracts, and `{layout, theme}.ttl` rules
+- [assets/ontology/data-visualization.ttl](assets/ontology/data-visualization.ttl) — RDF/OWL catalog mapping 15 `diagram-design` types (`native` vs `diagram-design` template references)
+- [references/markdown-guide.md](references/markdown-guide.md) — Markdown syntax, `columns 2|3`, `grid 2x2`, image embedding, and `{layout, theme}.ttl` rules
 - [references/diagram-grammar.md](references/diagram-grammar.md) — exact DSL syntax for `steps`, `boundary`, `pipeline`, `layers`, `cycle`
 - [references/diagram-catalog.md](references/diagram-catalog.md) — `diagram-design` selection matrix and 12 copy-paste recipes
 - [references/slide-patterns.md](references/slide-patterns.md) — 16:9 slide deck composition archetypes (`--layout slide`)

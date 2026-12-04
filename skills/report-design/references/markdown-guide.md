@@ -50,4 +50,7 @@ footer_right: 2099.12.31
 | `- item` / `1. item` | Bullet / numbered list |
 | ```` ```metrics ```` | 2–3 column KPI / risk metric row (`label \| value \| caption`) |
 | ```` ```diagram <variant> ```` | Native vector diagram (`steps`, `boundary`, `pipeline`, `layers`, `cycle`) |
+| ```` ```columns 2 ```` / ```` ```columns 3 ```` | 2-column or 3-column layout separated by `\|\|\|` (mix prose, lists, callouts, images, or diagrams) |
+| ```` ```grid 2x2 ```` | 4-split boxed 2×2 card grid separated by `\|\|\|` |
+| `![caption](path/to/image.png)` | Embedded PNG/JPG image (ideal for `diagram-design` Quadrant/Radar/Gantt/Treemap exports) |
 | `<!-- dds {"semantic": ["Decision"]} -->` | Auto-promotes following paragraph (`Decision` → decision badge, `Assumption`/`Claim` → hypothesis, `Policy`/`Constraint`/`Risk`/`Rationale` → callout) |

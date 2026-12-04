@@ -13,6 +13,7 @@ from xml.sax.saxutils import escape
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from diagram_components import DiagramFlowable, validate_diagram
+from PIL import Image as PILImage
 from pypdf import PdfReader
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
@@ -25,6 +26,7 @@ from reportlab.platypus import (
     BaseDocTemplate,
     Flowable,
     Frame,
+    Image as RLImage,
     KeepTogether,
     PageBreak,
     PageTemplate,
@@ -142,7 +144,7 @@ def inline_md(text, accent_hex=None):
     for idx, code in enumerate(code_spans):
         color_attr = f' color="{accent_hex}"' if accent_hex else ""
         text = text.replace(f"\x00CODE{idx}\x00", f'<font name="DS-Semibold"{color_attr}>{code}</font>')
-    return text.replace("\n", "<br/>")
+    return text.replace("\\n", "<br/>").replace("\n", "<br/>")
 
 
 class AccentBlock(Flowable):
@@ -188,7 +190,7 @@ class SlideHeaderFlowable(Flowable):
     """Fixed-slot slide header so every slide's headline sits on the exact same reading line."""
 
     EYEBROW_SLOT_H = 14.0
-    BOTTOM_GAP = 10.0
+    BOTTOM_GAP = 18.0
 
     def __init__(self, eyebrow, headline, style):
         super().__init__()
@@ -213,6 +215,47 @@ class SlideHeaderFlowable(Flowable):
             self.eyebrow_p.drawOn(c, 0, self.height - self._eyebrow_h)
         headline_y = self.height - self.EYEBROW_SLOT_H - self._headline_h
         self.headline_p.drawOn(c, 0, headline_y)
+        c.restoreState()
+
+
+class FlowableStack(Flowable):
+    """Container for a vertical stack of flowables inside multi-column or 2x2 grid cells."""
+
+    def __init__(self, children, tokens, boxed=False):
+        super().__init__()
+        self.children = children
+        self.tokens = tokens
+        self.boxed = boxed
+        self.width = self.height = 0
+
+    def wrap(self, avail_width, avail_height):
+        self.width = avail_width
+        pad = 10.0 if self.boxed else 0.0
+        inner = avail_width - 2 * pad
+        h = 2 * pad
+        for child in self.children:
+            h += child.getSpaceBefore()
+            _, ch = child.wrap(inner, avail_height)
+            h += ch + child.getSpaceAfter()
+        self.height = h
+        return avail_width, h
+
+    def draw(self):
+        c = self.canv
+        pad = 10.0 if self.boxed else 0.0
+        c.saveState()
+        if self.boxed:
+            c.setFillColor(_hex(self.tokens["color"]["surface"]))
+            c.setStrokeColor(_hex(self.tokens["color"]["border"]))
+            c.setLineWidth(0.6)
+            c.rect(0, 0, self.width, self.height, stroke=1, fill=1)
+        cursor = self.height - pad
+        for child in self.children:
+            cursor -= child.getSpaceBefore()
+            _, ch = child.wrap(self.width - 2 * pad, self.height)
+            cursor -= ch
+            child.drawOn(c, pad, cursor)
+            cursor -= child.getSpaceAfter()
         c.restoreState()
 
 
@@ -538,20 +581,29 @@ def parse_markdown(md_text, mode):
             i += 1
             continue
 
-        fm = re.match(r"^```+\s*(.*)$", stripped)
+        fm = re.match(r"^(`{3,})\s*(.*)$", stripped)
         if fm:
-            info = fm.group(1).strip()
+            fence_ticks = len(fm.group(1))
+            info = fm.group(2).strip()
             fence_lines = []
             i += 1
-            while i < len(lines) and not re.match(r"^```+\s*$", lines[i].strip()):
+            while i < len(lines) and not re.match(rf"^`{{{fence_ticks},}}\s*$", lines[i].strip()):
                 fence_lines.append(lines[i])
                 i += 1
             if i < len(lines):
                 i += 1
             content = "\n".join(fence_lines)
             dm = re.match(r"^diagram\s+(steps|boundary|pipeline|layers|cycle)\b", info, re.I)
+            cm = re.match(r"^columns\s+([23])\b", info, re.I)
+            gm = re.match(r"^grid\s+2x2\b", info, re.I)
             if dm:
                 blocks.append({"kind": "diagram", "data": parse_diagram_block(dm.group(1).lower(), content, mode)})
+            elif cm:
+                cols = [c.strip() for c in re.split(r"^\s*\|\|\|\s*$", content, flags=re.M) if c.strip()]
+                blocks.append({"kind": "columns", "ncols": int(cm.group(1)), "cells": cols})
+            elif gm:
+                cells = [c.strip() for c in re.split(r"^\s*\|\|\|\s*$", content, flags=re.M) if c.strip()]
+                blocks.append({"kind": "grid2x2", "cells": cells[:4]})
             elif info.lower() == "metrics":
                 metrics = _parse_metrics_block(content)
                 if metrics:
@@ -559,6 +611,14 @@ def parse_markdown(md_text, mode):
             else:
                 blocks.append({"kind": "code", "text": content})
             pending_dds = None
+            continue
+
+        # Standalone Markdown image: ![caption](path)
+        im = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$", stripped)
+        if im:
+            blocks.append({"kind": "image", "caption": im.group(1).strip(), "path": im.group(2).strip()})
+            pending_dds = None
+            i += 1
             continue
 
         # Headings (# through ####)
@@ -761,7 +821,7 @@ def _smart_col_widths(columns, rows, total_w):
     return [w * scale for w in clamped]
 
 
-def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode):
+def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=None):
     c = tokens["color"]
     presentation = mode == "slide"
     gap = tokens["spacing"]["row_gap"]
@@ -779,6 +839,19 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
         if meta.get("subtitle"):
             story.append(Paragraph(inline_md(meta["subtitle"]), style["subtitle"]))
         story.append(Spacer(1, gap * 0.6))
+
+    def _build_cell(cell_md, cell_w, boxed=False):
+        _, cblocks = parse_markdown(cell_md, mode)
+        raw_flows = blocks_to_flowables({}, cblocks, tokens, style, cell_w - (20.0 if boxed else 0.0), frame_height, mode, base_dir=base_dir)
+        flat = []
+        for f in raw_flows:
+            if isinstance(f, KeepTogether):
+                flat.extend(f._content)
+            else:
+                flat.append(f)
+        while flat and isinstance(flat[-1], Spacer):
+            flat.pop()
+        return FlowableStack(flat, tokens, boxed=boxed)
 
     slide_index = 1
     for blk in blocks:
@@ -951,6 +1024,76 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             story.append(Spacer(1, gap))
             continue
 
+        if kind == "columns":
+            ncols = max(2, min(3, blk["ncols"]))
+            cells = blk["cells"][:ncols]
+            usable = content_width - col_gap * (len(cells) - 1)
+            cw = usable / len(cells)
+            stacks = [_build_cell(cell_md, cw, boxed=False) for cell_md in cells]
+            row_cells = []
+            row_widths = []
+            for s_idx, st in enumerate(stacks):
+                if s_idx > 0:
+                    row_cells.append("")
+                    row_widths.append(col_gap)
+                row_cells.append(st)
+                row_widths.append(cw)
+            grid = Table([row_cells], colWidths=row_widths, hAlign="LEFT")
+            grid.setStyle(TableStyle([
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+            ]))
+            story.append(grid)
+            story.append(Spacer(1, gap))
+            continue
+
+        if kind == "grid2x2":
+            cells = blk["cells"]
+            cw = (content_width - col_gap) / 2.0
+            stacks = [_build_cell(cell_md, cw, boxed=True) for cell_md in cells]
+            while len(stacks) < 4:
+                stacks.append(FlowableStack([], tokens, boxed=False))
+            rows = [
+                [stacks[0], "", stacks[1]],
+                [stacks[2], "", stacks[3]],
+            ]
+            grid = Table(rows, colWidths=[cw, col_gap, cw], hAlign="LEFT")
+            grid.setStyle(TableStyle([
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, 0), col_gap),
+                ("BOTTOMPADDING", (0, 1), (-1, 1), 0),
+            ]))
+            story.append(grid)
+            story.append(Spacer(1, gap))
+            continue
+
+        if kind == "image":
+            img_path = Path(blk["path"])
+            if not img_path.is_absolute() and base_dir is not None:
+                img_path = (base_dir / img_path).resolve()
+            if not img_path.exists():
+                raise FileNotFoundError(f"Markdown image not found: {img_path}")
+            with PILImage.open(img_path) as im:
+                iw, ih = im.size
+            max_w = content_width
+            max_h = (frame_height * 0.72) if presentation else (frame_height * 0.65)
+            scale = min(max_w / iw, max_h / ih)
+            rl_img = RLImage(str(img_path), width=iw * scale, height=ih * scale)
+            rl_img.hAlign = "CENTER"
+            items = [rl_img]
+            if blk.get("caption"):
+                items.append(Spacer(1, 4))
+                items.append(Paragraph(inline_md(blk["caption"]), style["metric_caption"]))
+            story.append(KeepTogether(items))
+            story.append(Spacer(1, gap))
+            continue
+
         if kind == "code":
             tbl = Table([[Paragraph(escape(blk["text"]).replace("\n", "<br/>"), style["small"])]], colWidths=[content_width])
             tbl.setStyle(TableStyle([
@@ -985,7 +1128,7 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
             if b["kind"] == "heading" and b["level"] in {1, 2}:
                 doc_title = b["text"]
                 break
-    doc_title = doc_title or md_path.stem
+    doc_title = (doc_title or md_path.stem).replace("\\n", " ").replace("\n", " ")
 
     page_size = WIDESCREEN if layout["canvas"]["kind"] == "widescreen" else (
         landscape(A4) if layout["canvas"]["orientation"] == "landscape" else A4
@@ -1037,7 +1180,7 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
         title=doc_title,
     )
     doc.addPageTemplates(PageTemplate(id=mode, frames=[frame], onPage=chrome))
-    story = blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode)
+    story = blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=md_path.parent)
     doc.build(story)
 
     count = len(PdfReader(str(output_path)).pages)

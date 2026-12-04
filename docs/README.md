@@ -6,20 +6,20 @@
 
 ## 1. 16:9 발표 슬라이드 (`--layout slide`, [PDF 다운로드](samples/sample-slides-16x9.pdf))
 
-- **표지(Slide 1)** + **고정 리딩 라인(Reading Line)** 이 적용된 4개 본문 슬라이드(Slide 2~5)
-- `editorial.ttl` 테마, `--export-png-dir --png-dpi 144` (`1920×1080` Full HD PNG)
+- **40pt 전용 표지(Slide 1)** + **고정 리딩 라인(Reading Line)** 이 적용된 본문 슬라이드(Slide 2~6)
+- 본문+다이어그램 혼합, **2분할(`columns 2`)**, **3분할(`columns 3`)**, **4분할(`grid 2x2`)** 레이아웃 포함 (`1920×1080` Full HD PNG)
 
-| Slide 1 · Dedicated Cover | Slide 2 · Org Loop (`steps` + `foundation`) |
+| Slide 1 · 40pt Dedicated Cover | Slide 2 · Prose + Org Loop (`steps`) |
 | :---: | :---: |
 | ![Slide 1](samples/sample-slides-16x9-1.png) | ![Slide 2](samples/sample-slides-16x9-2.png) |
 
-| Slide 3 · Boundary + Callout | Slide 4 · 5-Stage Pipeline + Decision |
+| Slide 3 · 2-Column (`cycle` + Prose/Callout) | Slide 4 · 3-Column Strategy + Decision |
 | :---: | :---: |
 | ![Slide 3](samples/sample-slides-16x9-3.png) | ![Slide 4](samples/sample-slides-16x9-4.png) |
 
-| Slide 5 · 4-Node Improvement Cycle | |
+| Slide 5 · 4-Split (`grid 2x2`) | Slide 6 · 5-Stage Pipeline + Note |
 | :---: | :---: |
-| ![Slide 5](samples/sample-slides-16x9-5.png) | |
+| ![Slide 5](samples/sample-slides-16x9-5.png) | ![Slide 6](samples/sample-slides-16x9-6.png) |
 
 ---
 
