@@ -916,7 +916,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             flat.pop()
         # A card that closes with a callout keeps it on the bottom edge when stretched
         # ("statement on top, key principle at the base").
-        pin_last = boxed and bool(flat) and isinstance(flat[-1], AccentBlock)
+        pin_last = boxed and len(flat) > 1 and isinstance(flat[-1], AccentBlock)
         return FlowableStack(flat, tokens, boxed=boxed, pad=pad, top_rule_color=top_rule, pin_last=pin_last)
 
     slide_index = 1

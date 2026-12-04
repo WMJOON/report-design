@@ -1,91 +1,223 @@
 # report-design
 
-**Markdown(`.md`) 문서를 기준 입력**으로 삼고, **`layout/*.ttl` (고정 레이아웃·타이포그래피)** 과 **`theme/*.ttl` (폰트·컬러)** 을 직교 분리해 **한국어 A4 문서·강의교재·브리프**와 **16:9 발표 슬라이드 PDF(`1920×1080` PNG 출력 지원)**를 생성하는 Agent Skill입니다.
+Markdown(`.md`) 파일 하나로 **한국어 A4 보고서**와 **16:9 발표 슬라이드**를 PDF로 만들어 주는 Agent Skill입니다. 슬라이드는 `1920×1080` PNG로도 받을 수 있습니다.
 
-```text
-DDS (.ttl) ─▶ render.py ─▶ Markdown (.md) [또는 일반 Obsidian .md]
-                                │
-                                ▼ scripts/render_md.py + layout/*.ttl + theme/*.ttl
-                A4 PDF / 16:9 슬라이드 PDF (+ 1920×1080 PNG) + 5종 벡터 다이어그램
-```
+글은 평소처럼 Markdown으로 쓰고, 흐름이나 구조를 보여 줄 곳에만 짧은 다이어그램 블록을 넣으면 됩니다. 글꼴 크기, 여백, 색상은 스킬이 정해진 규칙대로 맞춰 줍니다.
 
-## 출력 샘플 갤러리
+| 16:9 슬라이드 | A4 문서 |
+| :---: | :---: |
+| ![슬라이드 예시](docs/samples/sample-slides-16x9-3.png) | ![A4 예시](docs/samples/sample-handbook-a4-1.png) |
 
-실제 렌더링된 A4 문서(핸드북·RFC·주간 브리프)와 16:9 슬라이드(전용 표지 + 고정 리딩 라인) 샘플은 [**`docs/` (Output Showcase)**](docs/README.md) 에서 확인할 수 있습니다.
+더 많은 출력 예시는 [`docs/` 샘플 모음](docs/README.md)에 있습니다.
 
-## `diagram-design` 기반 벡터 다이어그램 철학
+---
 
-`report-design`은 [**cathrynlavery/diagram-design**](https://github.com/cathrynlavery/diagram-design)의 에디토리얼 다이어그램 문법과 시각 원칙을 ReportLab 네이티브 벡터 엔진으로 구현해 활용합니다.
+## 이런 분께 맞습니다
 
-- **그림자·그라데이션 없는 플랫 기하 구조**: 중립 `diagramPaper`(`#F5F5F5`), `diagramInk`(`#2D3142`), `diagramMuted`(`#4F5D75`)로 구조를 표현하고, 불필요한 장식 요소를 제거해 목표 밀도 4/10을 유지합니다.
-- **강조 색상 절제(1~2노드 제한)**: `diagramAccent`(`#BF4520`)는 다이어그램당 최대 1~2개의 핵심 노드(`*`)에만 허용하며, 검증기가 초과 사용을 자동 차단합니다.
-- **한글 타이포·테마 일체화**: 외부 SVG/브라우저 캡처 없이 ReportLab 벡터 도형과 `Noto Sans KR`로 직접 조판되므로 A4 인쇄물과 16:9 슬라이드(`1920×1080`) 모두에서 선명한 벡터 품질을 유지합니다.
+- Markdown이나 Obsidian으로 쓴 글을 **보낼 수 있는 PDF**로 바로 바꾸고 싶은 분
+- 슬라이드 도구를 열지 않고 **글만 써서 발표 자료**를 만들고 싶은 분
+- 문서마다 디자인이 달라지지 않게 **같은 규칙으로 일관되게** 출력하고 싶은 분
+- 에이전트(Claude Code, Codex 등)에게 보고서·발표 자료 작성을 맡기고 싶은 분
 
-## 레퍼런스 & 예시 모음
+## 3단계로 시작하기
 
-### 레퍼런스 가이드 (`skills/report-design/references/`)
+### 1. 한글 글꼴 준비
 
-| 문서 | 다루는 내용 |
-|---|---|
-| [markdown-guide.md](skills/report-design/references/markdown-guide.md) | Markdown 문법 매핑, `{layout, theme}.ttl` 계약, Document Heading / Slide Headline 규칙 |
-| [diagram-grammar.md](skills/report-design/references/diagram-grammar.md) | `steps`, `boundary`, `pipeline`, `layers`, `cycle` 펜스 DSL 문법 및 16:9 스케일 규칙 |
-| [diagram-catalog.md](skills/report-design/references/diagram-catalog.md) | 표 vs 다이어그램 선택 기준과 `diagram-design` 스타일 12종 실전 레시피 |
-| [slide-patterns.md](skills/report-design/references/slide-patterns.md) | 16:9 발표 슬라이드 구성 6대 아키타입 템플릿(전용 표지 + 고정 리딩 라인) |
-| [theme-customization.md](skills/report-design/references/theme-customization.md) | 커스텀 `.ttl` 컬러 테마 작성법, WCAG 대비비 규칙, 복사 가능한 프리셋 |
-| [dds-integration.md](skills/report-design/references/dds-integration.md) | `document-design-system`(DDS) `<!-- dds {...} -->` 주석 승격 및 Obsidian 문법 호환 가이드 |
+[Noto Sans KR](https://fonts.google.com/noto/specimen/Noto+Sans+KR)의 아래 세 파일이 필요합니다.
 
-### 예시 템플릿 (`skills/report-design/examples/`)
+- `NotoSansKR-Regular.ttf`
+- `NotoSansKR-SemiBold.ttf`
+- `NotoSansKR-Bold.ttf`
 
-- [sample-handbook.md](skills/report-design/examples/sample-handbook.md) — A4 3페이지 종합 핸드북 (`steps`, `boundary`, `pipeline`, `layers`, `cycle`, 표, 체크리스트, DDS 결정문)
-- [sample-slides.md](skills/report-design/examples/sample-slides.md) — 16:9 5슬라이드 발표 덱 (전용 표지 + 고정 리딩 라인 본문 4장 + `1920×1080` PNG)
-- [sample-architecture-rfc.md](skills/report-design/examples/sample-architecture-rfc.md) — 기술 아키텍처 제안서 RFC (`corporate` 테마 + DDS 주석 + `boundary` + `layers` + `pipeline`)
-- [sample-weekly-brief.md](skills/report-design/examples/sample-weekly-brief.md) — 1페이지 주간 운영 브리프 (`metrics` + `steps` + `cycle` + 체크리스트)
+macOS라면 `~/Library/Fonts/`에 두면 자동으로 찾습니다. 다른 곳에 두었다면 실행할 때 `--font-dir 글꼴폴더`를 붙여 주세요.
 
-## 주요 기능 (`v0.3.0`)
-
-- **직교 `{layout, theme}.ttl` 정본**:
-  - `assets/layout/document.ttl` (고정): A4 캔버스·여백 + 계층형 Heading 타이포(`H1 20.5pt > H2 13.5pt > H3 10.5pt > H4 9.5pt > Body 8.9pt > Small 7.6pt`), `H1` 최대 1회 및 계층 건너뜀(`H1 → H3` 등) 자동 차단
-  - `assets/layout/slide.ttl` (고정): 16:9 캔버스·여백 + 전용 표지(`Cover 32pt`) + 고정 리딩 라인 본문 헤드라인(`SlideHeadline 20.5pt > Subhead 12.5pt`), 모든 슬라이드에 헤드라인 1개 필수 강제
-  - `assets/theme/{editorial,corporate}.ttl` (커스터마이징): `rd:fontFamily`와 문서·다이어그램 컬러 팔레트만 선언 (`scripts/ttl_loader.py`가 WCAG 대비비 검증 및 테마 내 타이포 혼입 차단)
-- **Markdown 직접 렌더링 + DDS 호환 (`scripts/render_md.py`)**:
-  - 일반 Markdown, Obsidian 콜아웃(`> [!decision|hypothesis|important]`)·위키링크·`- [ ]` 체크리스트, 자동 비율 표 지원. `---`는 문서에서 가로 구분선, 슬라이드에서 슬라이드 구분이며, 문서의 쪽 나눔은 `<!-- pagebreak -->`로 표기
-  - `document-design-system`(DDS)의 `<!-- dds {"semantic": [...]} -->` 주석을 숨김 처리하면서 `Decision`→결정문 배지, `Assumption`/`Claim`→가설 박스, `Policy`/`Constraint`/`Risk`/`Rationale`→콜아웃으로 자동 승격
-
-## 설치
+### 2. 스킬 설치
 
 ```bash
 npx skills add WMJOON/report-design
 ```
 
-또는 스킬 폴더를 직접 복사합니다.
+또는 이 저장소의 스킬 폴더를 직접 복사해도 됩니다.
 
 ```bash
 cp -R skills/report-design ~/.claude/skills/
 ```
 
-한국어 렌더링을 위해 `NotoSansKR-Regular.ttf`, `NotoSansKR-SemiBold.ttf`, `NotoSansKR-Bold.ttf`를 `~/Library/Fonts/`에 두거나 실행 시 `--font-dir`로 경로를 지정합니다.
+에이전트에서 쓸 때는 "이 md를 A4 보고서로 만들어 줘", "이 내용을 16:9 슬라이드로 만들어 줘"처럼 요청하면 됩니다.
 
-## 사용 예시
+### 3. 직접 실행해 보기
 
-A4 문서 PDF:
+[uv](https://docs.astral.sh/uv/)가 있으면 필요한 패키지(`reportlab`, `pypdf`, `rdflib`)를 따로 설치하지 않아도 됩니다.
+
+**A4 문서**
 
 ```bash
 uv run --with reportlab --with pypdf --with rdflib python3 skills/report-design/scripts/render_md.py \
   --input skills/report-design/examples/sample-handbook.md \
-  --layout document --theme editorial \
-  --output ./output-handbook.pdf
+  --output ./handbook.pdf
 ```
 
-16:9 슬라이드 PDF + `1920×1080` PNG 슬라이드:
+**16:9 슬라이드 + PNG**
 
 ```bash
 uv run --with reportlab --with pypdf --with rdflib python3 skills/report-design/scripts/render_md.py \
   --input skills/report-design/examples/sample-slides.md \
-  --layout slide --theme editorial \
-  --output ./output-slides.pdf \
-  --export-png-dir ./slides-png \
-  --png-dpi 144
+  --layout slide \
+  --output ./slides.pdf \
+  --export-png-dir ./slides-png
 ```
+
+`slides-png/` 폴더에 슬라이드마다 `1920×1080` PNG가 한 장씩 생깁니다.
+
+---
+
+## Markdown 쓰는 법
+
+### A4 문서
+
+일반 Markdown 그대로 쓰면 됩니다. 제목 단계만 지켜 주세요.
+
+- `#`(또는 frontmatter의 `title`)은 문서 제목으로 **한 번만** 씁니다.
+- 그 아래는 `##` → `###` → `####` 순서로 내려갑니다. `##` 다음에 바로 `####`처럼 단계를 건너뛰면 렌더링 전에 알려 줍니다.
+- `---`는 얇은 가로 구분선이 됩니다. 쪽을 넘기고 싶으면 `<!-- pagebreak -->`를 씁니다.
+- 제목이 쪽 맨 아래에 혼자 남지 않도록, 제목은 항상 다음 내용과 함께 넘어갑니다.
+
+### 16:9 슬라이드
+
+`---`로 슬라이드를 나누고, 슬라이드마다 헤드라인을 하나씩 둡니다.
+
+````markdown
+---
+title: 분기 운영 리뷰
+subtitle: 2099년 4분기 · 가상 데이터
+---
+
+---
+
+## RESULT :: 자동 검증 도입 후 재작업이 절반으로 줄었습니다
+
+헤드라인 바로 아래 문단은 리드 문단이 됩니다. 결론을 한두 문장으로 먼저 말해 주세요.
+
+```columns 2
+### 무엇이 달라졌나
+- 단계마다 독립 검증 게이트를 두었습니다.
+- 수치 계산은 스크립트에 맡겼습니다.
+|||
+> [!important] 핵심 원칙
+> 사람이 원문과 대조한 뒤 최종 승인합니다.
+```
+````
+
+- frontmatter(맨 위 `---`로 감싼 `title`, `subtitle`) 바로 뒤에 `---`를 한 번 더 두면 첫 장이 **표지 슬라이드**가 되고, 본문은 다음 장부터 시작합니다. 이 `---`를 빼면 표지 제목과 첫 헤드라인이 한 장에 겹쳐 오류가 납니다.
+- `## EYEBROW :: 헤드라인`처럼 쓰면 `::` 앞부분이 헤드라인 위의 작은 머리말(eyebrow)이 됩니다.
+- 헤드라인 **바로 아래 문단**은 조금 큰 회색 글씨의 **리드 문단**으로 표시됩니다.
+- 헤드라인이 없거나 두 개인 슬라이드는 렌더링 전에 알려 줍니다. 슬라이드 안의 소제목은 `###`을 씁니다.
+- 내용이 적은 슬라이드도 아래가 비지 않도록 카드와 다이어그램이 화면 높이에 맞춰 늘어납니다.
+
+### 자주 쓰는 블록
+
+| 이렇게 쓰면 | 이렇게 나옵니다 |
+|---|---|
+| ```` ```diagram steps ```` 등 | 벡터 다이어그램 5종: `steps`(단계 흐름), `boundary`(경계·영역), `pipeline`(처리 파이프라인), `layers`(계층 구조), `cycle`(순환 구조) |
+| ```` ```columns 2 ```` / ```` ```columns 3 ```` | 2단·3단 카드. 칸은 `\|\|\|`로 나눕니다 |
+| ```` ```grid 2x2 ```` | 4분할 카드 |
+| ```` ```metrics ```` | 큰 숫자로 보여 주는 핵심 지표 3칸 |
+| `> [!decision] 제목` | 남색 결정문 배지 |
+| `> [!hypothesis] 제목` | 가설 박스 |
+| `> [!important] 제목` 또는 `> 인용` | 왼쪽 강조선이 있는 콜아웃 |
+| `- [ ] 할 일` / `- [x] 완료` | 2열 체크리스트 |
+| Markdown 표 | 남색 머리글 표. 열 너비는 내용 길이에 맞춰 자동으로 나눕니다 |
+| `![설명](image.png)` | 이미지와 캡션 |
+
+다이어그램 예시입니다. 줄마다 `번호 | 제목 | 설명`을 쓰고, 강조하고 싶은 노드 끝에 `*`를 붙입니다(다이어그램당 최대 2개).
+
+````markdown
+```diagram cycle
+eyebrow: IMPROVEMENT LOOP · 순환 개선 구조
+center: 지속 자산화
+- 01 | 자율 실행 | 개별 업무 맥락 적용
+- 02 | 방법 공유 | 해결 절차 기록 *
+- 03 | 공용 승격 | 팀 규약으로 표준화
+- 04 | 기여 인정 | 조직 역량으로 축적
+```
+````
+
+다섯 가지 다이어그램의 전체 문법은 [diagram-grammar.md](skills/report-design/references/diagram-grammar.md)에 있습니다.
+
+---
+
+## 디자인 바꾸기
+
+디자인은 두 파일로 나뉘어 있습니다. 색만 바꾸고 싶을 때 레이아웃이 깨지지 않도록 일부러 분리했습니다.
+
+| 파일 | 정하는 것 | 바꿔도 되나요? |
+|---|---|---|
+| `assets/layout/document.ttl`, `slide.ttl` | 쪽 크기, 여백, 글자 크기와 줄 간격, 카드가 늘어나는 한도 | 고정값입니다. 모든 문서가 같은 규칙을 따르도록 두는 것을 권합니다 |
+| `assets/theme/editorial.ttl`, `corporate.ttl` | 글꼴 종류, 문서와 다이어그램 색상 | 자유롭게 바꾸거나 새로 만들 수 있습니다 |
+
+- 테마는 `--theme corporate`처럼 이름으로 고르거나, `--theme ./my-theme.ttl`처럼 직접 만든 파일 경로를 넘깁니다.
+- 테마 파일에 글자 크기를 넣거나 글자와 배경의 대비가 너무 낮으면(WCAG 기준) 렌더링 전에 알려 줍니다.
+- 테마 작성법과 바로 복사해 쓸 수 있는 프리셋은 [theme-customization.md](skills/report-design/references/theme-customization.md)에 있습니다.
+
+참고로 기본 글자 크기는 다음과 같습니다.
+
+- A4: 제목 20.5pt › H2 13.5pt › H3 10.5pt › H4 9.5pt › 본문 8.9pt
+- 슬라이드: 표지 40pt › 헤드라인 20.5pt › 소제목 12.5pt › 리드 12pt › 본문 10.5pt
+
+---
+
+## 실행 옵션
+
+| 옵션 | 설명 | 기본값 |
+|---|---|---|
+| `--input`, `-i` | 변환할 Markdown 파일 | (필수) |
+| `--output`, `-o` | 만들 PDF 경로 | (필수) |
+| `--layout` | `document`(A4) 또는 `slide`(16:9), 또는 레이아웃 `.ttl` 경로 | `document` |
+| `--theme` | `editorial` 또는 `corporate`, 또는 테마 `.ttl` 경로 | `editorial` |
+| `--font-dir` | Noto Sans KR 글꼴이 있는 폴더 | `~/Library/Fonts` |
+| `--export-png-dir` | 쪽마다 PNG를 저장할 폴더 (`pdftoppm` 필요) | 없음 |
+| `--png-dpi` | PNG 해상도. 144이면 슬라이드가 정확히 `1920×1080` | `144` |
+| `--expect-pages` | 기대하는 쪽 수. 다르면 PDF를 지우고 오류를 냅니다 | 없음 |
+
+## 문제가 생기면
+
+| 메시지 | 원인과 해결 |
+|---|---|
+| `Missing Korean fonts: ...` | 글꼴 파일을 찾지 못했습니다. 세 파일 위치를 확인하고 `--font-dir`로 폴더를 알려 주세요 |
+| `Document heading hierarchy violated ...` | A4 문서에서 제목 단계를 건너뛰었습니다. `##` 다음에는 `###`을 씁니다 |
+| `Document mode allows at most one H1 title ...` | A4 문서에 `#`이 두 번 이상 있습니다. 두 번째부터는 `##`으로 바꿔 주세요 |
+| `Slide N is missing a headline ...` / `Slide N has ... headlines` | 슬라이드마다 `#` 또는 `##` 헤드라인이 정확히 하나 있어야 합니다 |
+| `at most 2 focal accent nodes ...` | 다이어그램 강조(`*`)는 2개까지만 쓸 수 있습니다 |
+| `Expected N pages, got M.` | `--expect-pages`와 실제 쪽 수가 다릅니다. 내용이 늘었는지 확인해 주세요 |
+| PNG가 생기지 않음 | `pdftoppm`(poppler)이 필요합니다. macOS는 `brew install poppler` |
+
+---
+
+## 더 읽을거리
+
+| 문서 | 내용 |
+|---|---|
+| [markdown-guide.md](skills/report-design/references/markdown-guide.md) | Markdown 문법 전체와 레이아웃·테마 규칙 |
+| [diagram-grammar.md](skills/report-design/references/diagram-grammar.md) | 다이어그램 5종의 문법과 슬라이드에서 쓸 수 있는 노드 수 |
+| [diagram-catalog.md](skills/report-design/references/diagram-catalog.md) | 표와 다이어그램 중 무엇을 쓸지 고르는 기준, 바로 쓰는 예시 12종 |
+| [slide-patterns.md](skills/report-design/references/slide-patterns.md) | 발표 슬라이드 구성 패턴 6가지 |
+| [theme-customization.md](skills/report-design/references/theme-customization.md) | 색상 테마 만들기와 대비 규칙 |
+| [dds-integration.md](skills/report-design/references/dds-integration.md) | `document-design-system`(DDS) 주석과 Obsidian 문법 연동 |
+
+예시 Markdown은 [`skills/report-design/examples/`](skills/report-design/examples/)에 있습니다. 모두 가상 데이터입니다.
+
+- `sample-handbook.md`: A4 3쪽 종합 핸드북 (다이어그램 5종, 표, 체크리스트, 결정문)
+- `sample-architecture-rfc.md`: A4 2쪽 기술 제안서 (`corporate` 테마, 3단·2×2 카드)
+- `sample-weekly-brief.md`: A4 1쪽 주간 브리프 (지표, 단계 흐름, 순환 구조)
+- `sample-slides.md`: 16:9 6장 발표 자료 (표지, 리드 문단, 2단·3단·2×2, 파이프라인)
+
+## 디자인 원칙
+
+다이어그램은 [cathrynlavery/diagram-design](https://github.com/cathrynlavery/diagram-design)의 에디토리얼 원칙을 따릅니다.
+
+- 그림자와 그라데이션 없이 평평한 선과 면으로만 구조를 보여 줍니다.
+- 강조색은 다이어그램마다 핵심 노드 1~2개에만 씁니다.
+- 외부 그림 없이 ReportLab 벡터와 Noto Sans KR로 직접 그려서, 인쇄해도 화면에서 봐도 선명합니다.
 
 ## 라이선스
 
