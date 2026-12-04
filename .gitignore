@@ -3,3 +3,5 @@ __pycache__/
 .DS_Store
 *.pdf
 *.png
+!docs/samples/*.pdf
+!docs/samples/*.png

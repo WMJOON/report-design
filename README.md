@@ -9,6 +9,26 @@ DDS (.ttl) ─▶ render.py ─▶ Markdown (.md) [또는 일반 Obsidian .md]
                 A4 PDF / 16:9 슬라이드 PDF (+ 1920×1080 PNG) + 5종 벡터 다이어그램
 ```
 
+## 출력 미리보기 (Output Showcase)
+
+가상 데이터 마크다운([sample-handbook.md](skills/report-design/examples/sample-handbook.md), [sample-slides.md](skills/report-design/examples/sample-slides.md))을 `editorial.ttl` 테마로 렌더링한 결과입니다.
+
+### A4 문서 (`--layout document`, [PDF 다운로드](docs/samples/sample-handbook-a4.pdf))
+
+| Page 1 · Cover / Steps / Table / DDS Decision | Page 2 · Boundary / Handoff / H2→H4 / Checklist | Page 3 · Metrics / Pipeline / Layers / Cycle |
+| :---: | :---: | :---: |
+| ![A4 Page 1](docs/samples/sample-handbook-a4-1.png) | ![A4 Page 2](docs/samples/sample-handbook-a4-2.png) | ![A4 Page 3](docs/samples/sample-handbook-a4-3.png) |
+
+### 16:9 슬라이드 (`--layout slide`, [PDF 다운로드](docs/samples/sample-slides-16x9.pdf) · `1920×1080` PNG)
+
+| Slide 1 · Cover + Org Loop | Slide 2 · Boundary + Callout |
+| :---: | :---: |
+| ![Slide 1](docs/samples/sample-slides-16x9-1.png) | ![Slide 2](docs/samples/sample-slides-16x9-2.png) |
+
+| Slide 3 · 5-Stage Pipeline + Decision | Slide 4 · 4-Node Improvement Cycle |
+| :---: | :---: |
+| ![Slide 3](docs/samples/sample-slides-16x9-3.png) | ![Slide 4](docs/samples/sample-slides-16x9-4.png) |
+
 ## 주요 기능 (`v0.3.0`)
 
 - **직교 `{layout, theme}.ttl` 정본**:
