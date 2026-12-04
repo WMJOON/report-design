@@ -84,6 +84,11 @@ def _one_float(g, subj, pred, name, lo=0.0, hi=200.0):
     return num
 
 
+def _opt_float(g, subj, pred, name, default, lo=0.0, hi=200.0):
+    """Optional numeric property: default when absent, range-checked when present."""
+    return default if g.value(subj, pred) is None else _one_float(g, subj, pred, name, lo, hi)
+
+
 def _check_hex(val, name):
     if not re.fullmatch(r"#[0-9A-Fa-f]{6}", val):
         raise ValueError(f"Theme '{name}' must be #RRGGBB hex, got '{val}'")
@@ -134,6 +139,11 @@ def load_layout(layout_spec):
         raise ValueError(f"{path}: rd:layoutMode must be 'document' or 'slide' (got '{mode}')")
 
     spacing = {k: _one_float(g, lo, p, k, 0.0, 72.0) for k, p in SPACING_MAP.items()}
+    # How far stretched slide cards may grow beyond their natural height (ratio).
+    growth = {
+        "diagram_card": _opt_float(g, lo, RD.diagramCardMaxGrowth, "diagramCardMaxGrowth", 1.6, 1.0, 4.0),
+        "text_card": _opt_float(g, lo, RD.textCardMaxGrowth, "textCardMaxGrowth", 1.35, 1.0, 4.0),
+    }
 
     typography = {}
     for tnode in g.objects(lo, RD.hasTypography):
@@ -174,6 +184,7 @@ def load_layout(layout_spec):
             "footer": _one_float(g, lo, RD.footerMm, "footerMm", 0.0, 40.0),
         },
         "spacing": spacing,
+        "growth": growth,
         "typography": typography,
     }
 
@@ -228,6 +239,7 @@ def load_design_system(layout_spec="document", theme_spec="editorial"):
         "diagram_palette": theme["diagram_palette"],
         "typography": layout["typography"],
         "spacing": layout["spacing"],
+        "growth": layout["growth"],
         "border_width": 0.5,
         "footer": theme["footer"],
     }

@@ -12,7 +12,7 @@ Take a Markdown (`.md`) file as the source of truth — whether a plain Obsidian
 ## Architecture (`{layout, theme}.ttl`)
 
 - **`assets/layout/document.ttl` (fixed)**: A4 portrait geometry + **hierarchical heading typography** (`H1 20.5pt > H2 13.5pt > H3 10.5pt > H4 9.5pt > Body 8.9pt > Small 7.6pt`). Enforces at most one `H1` and no skipped heading levels (`H1 → H3` or `H2 → H4` rejected).
-- **`assets/layout/slide.ttl` (fixed)**: 16:9 widescreen geometry + **per-slide headline typography** (`Cover 28pt`, `SlideHeadline 20.5pt`, `Subhead 12.5pt`, `Body 10.5pt`, `Small 9pt`). Enforces **exactly one top headline (`#` or `##`) on every slide** separated by `---`.
+- **`assets/layout/slide.ttl` (fixed)**: 16:9 widescreen geometry + **per-slide headline typography** (`Cover 28pt`, `SlideHeadline 20.5pt`, `Subhead 12.5pt`, `Lead 12pt` (first paragraph under a headline), `Body 10.5pt`, `Small 9pt`). Enforces **exactly one top headline (`#` or `##`) on every slide** separated by `---`.
 - **`assets/theme/{editorial,corporate}.ttl` (customisable)**: Declares **only** `rd:fontFamily`, document colors, diagram colors, and `rd:defaultFooterRight`. Themes cannot override typography or layout; `scripts/ttl_loader.py` enforces WCAG contrast ratios and rejects typography declarations inside theme files.
 
 ## Primary workflow (Markdown → `{layout, theme}.ttl` → PDF / 16:9 Slides)

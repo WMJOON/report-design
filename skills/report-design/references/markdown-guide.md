@@ -22,6 +22,7 @@
   - Separate slides with `---`.
   - Placing `---` immediately after frontmatter renders Slide 1 as a dedicated **Editorial Cover Slide** (`Cover 32pt Bold`, vertical accent bar, centered composition).
   - Every content slide **must have exactly one `#` or `##` headline**, rendered via `SlideHeaderFlowable` (`20.5pt Bold`) anchored at a **fixed Y reading line** regardless of whether an `eyebrow` is present.
+  - A paragraph placed directly under the headline renders as the slide **Lead** (`12pt`, muted) — a one- or two-sentence summary before the visual. Any other block in between makes it a normal body paragraph.
   - Use `###` for optional internal `Subhead` (`12.5pt SemiBold`). Slides missing a headline or containing multiple headlines are rejected before rendering.
 
 ## 3. Document metadata (optional frontmatter)

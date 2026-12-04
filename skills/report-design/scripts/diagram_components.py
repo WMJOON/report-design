@@ -452,14 +452,17 @@ class DiagramFlowable(Flowable):
         box_h = pad_top + eyebrow_h + eyebrow_gap + body_h + pad_bot
         natural_total = box_h + (cap_gap + cap_h if cap_p else 0.0)
 
+        body_shift = 0.0
         if self.target_height and self.target_height > natural_total:
             extra = self.target_height - natural_total
-            if variant == "steps":
-                detail["card_h"] += extra
+            if variant in {"steps", "pipeline"}:
+                # Cards grow at most CARD_MAX_GROWTH; the rest becomes breathing room
+                # that centers the card row inside the container.
+                grow = min(extra, detail["card_h"] * (self.tokens["growth"]["diagram_card"] - 1.0))
+                detail["card_h"] += grow
+                body_shift = (extra - grow) / 2.0
             elif variant == "boundary":
                 detail["zone_h"] += extra
-            elif variant == "pipeline":
-                detail["card_h"] += extra
             elif variant == "layers":
                 per = extra / len(detail["layers"])
                 for linfo in detail["layers"]:
@@ -480,6 +483,7 @@ class DiagramFlowable(Flowable):
             "eyebrow_h": eyebrow_h,
             "eyebrow_gap": eyebrow_gap,
             "body_h": body_h,
+            "body_shift": body_shift,
             "box_h": box_h,
             "detail": detail,
             "cap_p": cap_p,
@@ -546,7 +550,6 @@ class DiagramFlowable(Flowable):
                 "top_m": top_m,
                 "top_h": top_h,
                 "pills_m": pills_m,
-                "pills_h": pills_h,
                 "bot_m": bot_m,
                 "bot_h": bot_h,
             })
@@ -604,12 +607,8 @@ class DiagramFlowable(Flowable):
 
             _draw_box(canvas, cx, card_y, card_w, card_h, fill_c, stroke_c, sw)
 
-            # Vertically center content when card is taller than natural content
-            content_span = item["top_h"] + ((6.0 + item["pills_h"]) if item["pills_m"] else 0.0)
-            if item["bot_m"]:
-                cursor_y = body_top - c_pad_y
-            else:
-                cursor_y = card_y + (card_h + content_span) / 2.0
+            # Number + title anchor to the top-left even when the card is stretched.
+            cursor_y = body_top - c_pad_y
             _draw_stack(canvas, item["top_m"], cx + c_pad_x, cursor_y, line_gap)
 
             if item["pills_m"]:
@@ -804,7 +803,7 @@ class DiagramFlowable(Flowable):
             "arrow_gap": arrow_gap,
             "pad_x": pad_x,
             "pad_y": pad_y,
-            "max_top_h": max_top_h,
+            "max_bot_h": max_bot_h,
             "div_gap": div_gap,
             "stages": measured,
         }
@@ -817,9 +816,10 @@ class DiagramFlowable(Flowable):
         pad_x = detail["pad_x"]
         pad_y = detail["pad_y"]
         card_y = body_top - card_h
-        div_y = card_y + card_h * 0.46
-        bot_top = div_y - detail["div_gap"] * 0.5
-        top_center_y = div_y + (body_top - div_y + detail["max_top_h"]) * 0.5
+        # Title block hugs the top; divider + output slot are pinned to the bottom.
+        bot_top = card_y + pad_y + detail["max_bot_h"]
+        div_y = bot_top + detail["div_gap"] * 0.5
+        top_y = body_top - pad_y
 
         stages = detail["stages"]
         for idx, info in enumerate(stages):
@@ -831,7 +831,7 @@ class DiagramFlowable(Flowable):
             sw = 1.2 if is_accent else 0.75
 
             _draw_box(canvas, cx, card_y, card_w, card_h, fill_c, stroke_c, sw)
-            _draw_stack(canvas, info["top_m"], cx + pad_x, top_center_y, 2.5)
+            _draw_stack(canvas, info["top_m"], cx + pad_x, top_y, 2.5)
 
             canvas.saveState()
             canvas.setStrokeColor(_hex(dp["accent"] if is_accent else dp["rule"]))
@@ -990,7 +990,7 @@ class DiagramFlowable(Flowable):
             nm, nh = _wrap_stack(parts, text_w, 2.5)
             ch = nh + 2 * pad_y
             max_h = max(max_h, ch)
-            measured.append({"node": node, "parts": nm, "text_h": nh})
+            measured.append({"node": node, "parts": nm})
 
         center_p = None
         center_w = 0.0
@@ -1049,7 +1049,8 @@ class DiagramFlowable(Flowable):
             stroke_c = dp["accent"] if is_accent else dp["ink"]
             sw = 1.2 if is_accent else 0.75
             _draw_box(canvas, nx, ny, cw, ch, fill_c, stroke_c, sw)
-            text_top = ny + (ch + info["text_h"]) / 2.0
+            # Number + title hug the top-left corner of the container.
+            text_top = ny + ch - detail["pad_y"]
             _draw_stack(canvas, info["parts"], nx + pad_x, text_top, 2.5)
 
         def edge_color(i, j):
@@ -1089,7 +1090,7 @@ class DiagramFlowable(Flowable):
         eyebrow_y = box_y + lo["box_h"] - lo["pad_top"] - lo["eyebrow_h"]
         lo["eyebrow_p"].drawOn(c, lo["pad_x"], eyebrow_y)
 
-        body_top = eyebrow_y - lo["eyebrow_gap"]
+        body_top = eyebrow_y - lo["eyebrow_gap"] - lo["body_shift"]
         variant = self.data["variant"]
         if variant == "steps":
             self._draw_steps(c, lo["pad_x"], body_top, lo["detail"])

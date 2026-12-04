@@ -121,6 +121,8 @@ def build_styles(tokens, mode):
             "cover": st("md_cover", "DS-Bold", "cover", c["primary"]),
             "headline": st("md_headline", "DS-Bold", "headline", c["primary"]),
             "subhead": st("md_subhead", "DS-Semibold", "subhead", c["text"]),
+            # Optional role: layouts without `lead` fall back to body size.
+            "lead": st("md_lead", "DS-Regular", "lead" if "lead" in typo else "body", c["muted"]),
         })
     return base
 
@@ -224,7 +226,7 @@ class SlideHeaderFlowable(Flowable):
 class FlowableStack(Flowable):
     """Container for a vertical stack of flowables inside multi-column or 2x2 grid cells."""
 
-    def __init__(self, children, tokens, boxed=False, pad=12.0, min_height=None, top_rule_color=None):
+    def __init__(self, children, tokens, boxed=False, pad=12.0, min_height=None, top_rule_color=None, pin_last=False):
         super().__init__()
         self.children = children
         self.tokens = tokens
@@ -232,21 +234,21 @@ class FlowableStack(Flowable):
         self.pad = pad if boxed else 0.0
         self.min_height = min_height
         self.top_rule_color = top_rule_color
+        # When stretched, the last child sits on the bottom edge (e.g. a closing callout).
+        self.pin_last = pin_last
         self.width = self.height = 0
+        self._child_h = []
 
     def wrap(self, avail_width, avail_height):
         self.width = avail_width
         pad = self.pad
         inner = avail_width - 2 * pad
-        h = 2 * pad
-        for child in self.children:
-            h += child.getSpaceBefore()
-            _, ch = child.wrap(inner, avail_height)
-            h += ch + child.getSpaceAfter()
-        if self.min_height and h < self.min_height:
-            h = self.min_height
-        self.height = h
-        return avail_width, h
+        self._child_h = [child.wrap(inner, avail_height)[1] for child in self.children]
+        h = 2 * pad + sum(
+            child.getSpaceBefore() + ch + child.getSpaceAfter() for child, ch in zip(self.children, self._child_h)
+        )
+        self.height = max(h, self.min_height or 0.0)
+        return avail_width, self.height
 
     def draw(self):
         c = self.canv
@@ -261,10 +263,12 @@ class FlowableStack(Flowable):
                 c.setFillColor(_hex(self.top_rule_color))
                 c.rect(0, self.height - 2.2, self.width, 2.2, stroke=0, fill=1)
         cursor = self.height - pad
-        for child in self.children:
-            cursor -= child.getSpaceBefore()
-            _, ch = child.wrap(self.width - 2 * pad, self.height)
-            cursor -= ch
+        last = len(self.children) - 1
+        for idx, (child, ch) in enumerate(zip(self.children, self._child_h)):
+            if self.pin_last and idx == last:
+                child.drawOn(c, pad, pad)
+                break
+            cursor -= child.getSpaceBefore() + ch
             child.drawOn(c, pad, cursor)
             cursor -= child.getSpaceAfter()
         c.restoreState()
@@ -910,11 +914,18 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 flat.append(f)
         while flat and isinstance(flat[-1], Spacer):
             flat.pop()
-        return FlowableStack(flat, tokens, boxed=boxed, pad=pad, top_rule_color=top_rule)
+        # A card that closes with a callout keeps it on the bottom edge when stretched
+        # ("statement on top, key principle at the base").
+        pin_last = boxed and bool(flat) and isinstance(flat[-1], AccentBlock)
+        return FlowableStack(flat, tokens, boxed=boxed, pad=pad, top_rule_color=top_rule, pin_last=pin_last)
 
     slide_index = 1
+    prev = None
     for blk in blocks:
         kind = blk["kind"]
+        # Lead: the paragraph directly under a slide headline.
+        is_lead = presentation and kind == "paragraph" and prev is not None and prev["kind"] == "heading" and prev["level"] in {1, 2}
+        prev = blk
 
         if kind == "pagebreak":
             story.append(PageBreak())
@@ -947,8 +958,9 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             continue
 
         if kind == "paragraph":
-            story.append(Paragraph(inline_md(blk["text"], c["primary"]), style["body"]))
-            story.append(Spacer(1, gap * 0.7))
+            story.append(Paragraph(inline_md(blk["text"], c["primary"]), style["lead" if is_lead else "body"]))
+            if not is_lead:  # the lead's trailing space comes from its TTL spaceAfter
+                story.append(Spacer(1, gap * 0.7))
             continue
 
         if kind == "callout":
@@ -1195,10 +1207,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
     return story
 
 
-TEXT_CARD_MAX_GROWTH = 1.35  # text-only cards grow to at most 135% of their natural height
-
-
-def _expand_slides_to_fill(story, content_width, frame_height):
+def _expand_slides_to_fill(story, content_width, frame_height, text_card_max_growth):
     """Expand primary diagram or multi-column/2x2 grid on each content slide to fill available height."""
     slides = [[]]
     for f in story:
@@ -1258,7 +1267,7 @@ def _expand_slides_to_fill(story, content_width, frame_height):
                 has_diagram = any(isinstance(ch, DiagramFlowable) for st in stacks for ch in st.children)
                 if not has_diagram:
                     # Text-only cards: cap growth so sparse cards do not look hollow.
-                    row_h = min(row_h, natural_h * TEXT_CARD_MAX_GROWTH)
+                    row_h = min(row_h, natural_h * text_card_max_growth)
                 for st in stacks:
                     st.min_height = row_h
                     for child in st.children:
@@ -1337,7 +1346,7 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
     doc.addPageTemplates(PageTemplate(id=mode, frames=[frame], onPage=chrome))
     story = blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=md_path.parent)
     if presentation:
-        _expand_slides_to_fill(story, content_width, frame_height)
+        _expand_slides_to_fill(story, content_width, frame_height, tokens["growth"]["text_card"])
     else:
         story = _glue_headings(story)
     doc.build(story)

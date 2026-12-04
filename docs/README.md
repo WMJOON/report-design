@@ -33,7 +33,7 @@
 
 ## 3. A4 기술 아키텍처 RFC (`--layout document`, `corporate.ttl`, [PDF 다운로드](samples/sample-architecture-rfc-a4.pdf))
 
-| Page 1 · DDS Decision + Boundary + Layers | Page 2 · Pipeline + Risk + Comparison Table |
+| Page 1 · DDS Decision + Boundary + Layers | Page 2 · Pipeline + Risk + Table + 3-Column + 2×2 Grid |
 | :---: | :---: |
 | ![RFC Page 1](samples/sample-architecture-rfc-a4-1.png) | ![RFC Page 2](samples/sample-architecture-rfc-a4-2.png) |
 

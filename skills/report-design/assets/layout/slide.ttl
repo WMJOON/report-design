@@ -22,14 +22,20 @@ rd:SlideLayout a rd:Layout ;
     rd:columnGap "14"^^xsd:decimal ;
     rd:rowGap "13"^^xsd:decimal ;
     rd:paragraphGap "6"^^xsd:decimal ;
+    # Stretched slide cards grow to at most this ratio of their natural height;
+    # leftover space centers the row (diagrams) or stays below the grid (text cards).
+    rd:diagramCardMaxGrowth "1.6"^^xsd:decimal ;
+    rd:textCardMaxGrowth "1.35"^^xsd:decimal ;
 
     # Fixed slide typography (Cover > Headline > Subhead > Body > Small)
     rd:hasTypography
-        rd:SlideCover , rd:SlideHeadline , rd:SlideSubhead , rd:SlideBody , rd:SlideSmall , rd:SlideMetric .
+        rd:SlideCover , rd:SlideHeadline , rd:SlideSubhead , rd:SlideLead , rd:SlideBody , rd:SlideSmall , rd:SlideMetric .
 
 rd:SlideCover    a rd:TypographyRole ; rd:role "cover"    ; rd:fontSize "40"^^xsd:decimal   ; rd:leading "49"^^xsd:decimal   ; rd:spaceBefore "4"^^xsd:decimal ; rd:spaceAfter "10"^^xsd:decimal .
 rd:SlideHeadline a rd:TypographyRole ; rd:role "headline" ; rd:fontSize "20.5"^^xsd:decimal ; rd:leading "26.5"^^xsd:decimal ; rd:spaceBefore "2"^^xsd:decimal ; rd:spaceAfter "6"^^xsd:decimal .
 rd:SlideSubhead  a rd:TypographyRole ; rd:role "subhead"  ; rd:fontSize "12.5"^^xsd:decimal ; rd:leading "17.5"^^xsd:decimal ; rd:spaceBefore "5"^^xsd:decimal ; rd:spaceAfter "4"^^xsd:decimal .
+# Lead: the first paragraph directly under a slide headline (summary line before the content).
+rd:SlideLead     a rd:TypographyRole ; rd:role "lead"     ; rd:fontSize "12"^^xsd:decimal   ; rd:leading "18.5"^^xsd:decimal ; rd:spaceBefore "0"^^xsd:decimal ; rd:spaceAfter "14"^^xsd:decimal .
 rd:SlideBody     a rd:TypographyRole ; rd:role "body"     ; rd:fontSize "10.5"^^xsd:decimal ; rd:leading "16.5"^^xsd:decimal ; rd:spaceBefore "0"^^xsd:decimal ; rd:spaceAfter "0"^^xsd:decimal .
 rd:SlideSmall    a rd:TypographyRole ; rd:role "small"    ; rd:fontSize "9"^^xsd:decimal    ; rd:leading "13"^^xsd:decimal   ; rd:spaceBefore "0"^^xsd:decimal ; rd:spaceAfter "0"^^xsd:decimal .
 rd:SlideMetric   a rd:TypographyRole ; rd:role "metric"   ; rd:fontSize "25"^^xsd:decimal   ; rd:leading "30"^^xsd:decimal   ; rd:spaceBefore "4"^^xsd:decimal ; rd:spaceAfter "3"^^xsd:decimal .
