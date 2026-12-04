@@ -245,7 +245,6 @@ center: 지속 자산화
 - `sample-weekly-brief.md`: A4 1쪽 주간 브리프 (지표, 단계 흐름, 순환 구조)
 - `sample-slides.md`: 16:9 6장 발표 자료 (표지, 리드 문단, 2단·3단·2×2, 파이프라인)
 - `sample-landscape-table.md`: A4 가로 2쪽 표 문서 (9열 비교표 세로 병합, 같은 머리글 표 2개 칼럼 폭 정렬)
-- `sample-diagrams-extended.md`: 확장 다이어그램 8종 (timeline·gantt·quadrant·compare·tree·funnel·pyramid·venn). 16:9 9장과 A4 3쪽 샘플이 [샘플 모음](docs/README.md) 6·7절에 있습니다
 
 ## 디자인 원칙
 
