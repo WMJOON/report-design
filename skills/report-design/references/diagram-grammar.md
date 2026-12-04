@@ -99,9 +99,9 @@ center: 지속 자산화
 ```
 ````
 
-## 16:9 Slide Mode (`--layout slides`)
+## 16:9 Slide Mode (`--layout slide`)
 
-When rendering with `--layout slides` (`13.333" × 7.5"`), `DiagramFlowable` automatically scales typography and padding (`1.35×`) for conference-room projection:
+When rendering with `--layout slide` (`assets/layout/slide.ttl`, `13.333" × 7.5"`), `DiagramFlowable` automatically scales typography and padding (`1.35×`) for conference-room projection, and every slide must carry one top `#` or `##` headline (`20.5pt Bold`):
 
 - Keep **one diagram per slide** (optionally paired with one concise `> [!important]` callout or `> [!decision]` takeaway bar).
 - Add `--export-png-dir <dir> --png-dpi 144` to `scripts/render_md.py` to generate exact `1920×1080` PNG slides ready for Keynote, PowerPoint, or Google Slides (`--png-dpi 288` for 4K `3840×2160`).

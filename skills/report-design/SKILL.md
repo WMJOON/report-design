@@ -1,0 +1,53 @@
+---
+name: report-design
+description: Transform Markdown (.md) files — including DDS-rendered Markdown with semantic annotations or Obsidian notes — into polished Korean A4 editorial documents and 16:9 presentation slides (with 1920x1080 PNG export) using orthogonal Turtle (.ttl) layout and theme files plus native diagram-design style vector diagrams (steps, boundary, pipeline, layers, cycle). Use when converting a Markdown document into a structured A4 report/coursebook with hierarchical headings or a 16:9 slide deck with per-slide headlines and vector diagrams, or customizing color/font themes in TTL.
+---
+
+# Report Design (`report-design`)
+
+## Goal
+
+Take a Markdown (`.md`) file as the source of truth — whether a plain Obsidian note or Markdown rendered by `document-design-system` (DDS) — enrich key structural flows with `diagram-design` style vector diagrams, and render a publication-grade Korean A4 document or 16:9 slide deck governed by separated **`layout/*.ttl`** (fixed geometry & typography) and **`theme/*.ttl`** (font-family & colors only).
+
+## Architecture (`{layout, theme}.ttl`)
+
+- **`assets/layout/document.ttl` (fixed)**: A4 portrait geometry + **hierarchical heading typography** (`H1 20.5pt > H2 13.5pt > H3 10.5pt > H4 9.5pt > Body 8.9pt > Small 7.6pt`). Enforces at most one `H1` and no skipped heading levels (`H1 → H3` or `H2 → H4` rejected).
+- **`assets/layout/slide.ttl` (fixed)**: 16:9 widescreen geometry + **per-slide headline typography** (`Cover 28pt`, `SlideHeadline 20.5pt`, `Subhead 12.5pt`, `Body 10.5pt`, `Small 9pt`). Enforces **exactly one top headline (`#` or `##`) on every slide** separated by `---`.
+- **`assets/theme/{editorial,corporate}.ttl` (customisable)**: Declares **only** `rd:fontFamily`, document colors, diagram colors, and `rd:defaultFooterRight`. Themes cannot override typography or layout; `scripts/ttl_loader.py` enforces WCAG contrast ratios and rejects typography declarations inside theme files.
+
+## Primary workflow (Markdown → `{layout, theme}.ttl` → PDF / 16:9 Slides)
+
+1. **Read the source `.md`**: Understand narrative flow, tables, decisions, callouts, and where a visual diagram communicates structure better than prose.
+2. **Prepare the render-ready `.md`** (into a working copy unless asked to edit the original in place):
+   - **Document mode (`--layout document`)**: Maintain strict heading hierarchy (`#` once or frontmatter `title`, then `##` → `###` → `####`).
+   - **Slide mode (`--layout slide`)**: Separate slides with `---`. Give **every slide** one crisp `#` or `##` headline (optionally `EYEBROW :: 슬라이드 헤드라인`), use `###` only for secondary subheads, and keep **one diagram per slide**.
+   - Insert concise ```` ```diagram <variant> ```` (`steps`, `boundary`, `pipeline`, `layers`, `cycle`) and ```` ```metrics ```` blocks only where visual topology beats prose. Reserve focal accent (`*`) for **at most 1–2 nodes per diagram**. See [references/markdown-guide.md](references/markdown-guide.md) and [references/diagram-grammar.md](references/diagram-grammar.md).
+3. **Render with `scripts/render_md.py`**:
+   ```bash
+   # A4 Document PDF (default: --layout document --theme editorial)
+   uv run --with reportlab --with pypdf --with rdflib python3 scripts/render_md.py \
+     --input /absolute/path/doc.md \
+     --layout document \
+     --theme editorial \
+     --output /absolute/path/output.pdf
+
+   # 16:9 Slide Deck PDF + exact 1920x1080 Full HD PNG slides
+   uv run --with reportlab --with pypdf --with rdflib python3 scripts/render_md.py \
+     --input /absolute/path/slides.md \
+     --layout slide \
+     --theme editorial \
+     --output /absolute/path/slides.pdf \
+     --export-png-dir /absolute/path/slides-png \
+     --png-dpi 144
+   ```
+   `--layout` and `--theme` accept shorthand names (`document`/`slide`, `editorial`/`corporate`) or explicit `.ttl` paths. Pass `--font-dir /path/to/fonts` when `NotoSansKR-{Regular,SemiBold,Bold}.ttf` are outside `~/Library/Fonts`. Pass `--expect-pages N` to enforce exact page/slide count.
+4. **Visual verification (required)**: Convert to PNG (`--export-png-dir` or `pdftoppm -png -r 160`) and inspect every page. Confirm Korean glyphs, Document heading hierarchy or Slide headline prominence, color contrast, table widths, uniform diagram card heights, crisp arrows, and zero clipping.
+
+## DDS integration
+
+When the input `.md` was rendered by `document-design-system` (`scripts/render.py`), `render_md.py` parses `<!-- dds {...} -->` annotations silently and promotes semantic blocks automatically:
+- `Decision` → dark-navy `decision` badge box
+- `Assumption`, `Claim`, `Hypothesis`, `DecisionQuestion` → accented `hypothesis` box
+- `Policy`, `Constraint`, `Risk`, `Rationale`, `Critique`, `UnresolvedIssue` → left-accent `callout`
+
+Keep bundled examples explicitly fictional and free of real client, company, product, project, or strategy content.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render Markdown (.md) — including DDS-annotated Markdown and Obsidian notes —
-directly to A4 editorial PDFs or 16:9 presentation slides using a Turtle (.ttl) skin
-and diagram-design style native vector diagrams."""
+directly to A4 editorial documents or 16:9 presentation slides using orthogonal
+{layout, theme}.ttl files and diagram-design style native vector diagrams."""
 import argparse
 import json
 import re
@@ -33,11 +33,10 @@ from reportlab.platypus import (
     Table,
     TableStyle,
 )
-from ttl_skin import load_ttl_skin
+from ttl_loader import load_design_system
 
 
 WIDESCREEN = (13.333 * 72, 7.5 * 72)
-DEFAULT_SKIN = Path(__file__).resolve().parent.parent / "assets" / "skins" / "editorial.ttl"
 
 DDS_DECISION_SEMANTICS = {"Decision"}
 DDS_HYPOTHESIS_SEMANTICS = {"Assumption", "Claim", "Hypothesis", "DecisionQuestion"}
@@ -45,11 +44,11 @@ DDS_CALLOUT_SEMANTICS = {"Policy", "Constraint", "Risk", "Rationale", "Critique"
 
 
 def parse_args():
-    p = argparse.ArgumentParser(description="Render Markdown (.md) with a TTL skin to A4 PDF or 16:9 slides.")
+    p = argparse.ArgumentParser(description="Render Markdown (.md) with {layout, theme}.ttl to A4 PDF or 16:9 slides.")
     p.add_argument("--input", "-i", required=True, type=Path, help="Input Markdown file (.md)")
     p.add_argument("--output", "-o", required=True, type=Path, help="Output PDF path")
-    p.add_argument("--skin", default=DEFAULT_SKIN, type=Path, help="Turtle (.ttl) skin file")
-    p.add_argument("--layout", choices=["document", "slides"], default="document", help="A4 document or 16:9 slides")
+    p.add_argument("--layout", default="document", help="Layout name ('document'|'slide') or path to layout .ttl")
+    p.add_argument("--theme", default="editorial", help="Theme name ('editorial'|'corporate') or path to theme .ttl")
     p.add_argument("--font-dir", default=Path.home() / "Library/Fonts", type=Path)
     p.add_argument("--expect-pages", type=int)
     p.add_argument("--export-png-dir", type=Path, help="Optional directory for per-page PNG export")
@@ -71,8 +70,8 @@ def register_fonts(tokens, font_dir):
         pdfmetrics.registerFont(TTFont(name, str(font_dir / fn)))
 
 
-def build_styles(tokens, presentation):
-    typo = tokens["typography"]["presentation" if presentation else "document"]
+def build_styles(tokens, mode):
+    typo = tokens["typography"]
     c = tokens["color"]
 
     def st(name, font, key, color, align=TA_LEFT, **kw):
@@ -90,35 +89,45 @@ def build_styles(tokens, presentation):
             **kw,
         )
 
-    return {
-        "h1": st("md_h1", "DS-Bold", "title", c["primary"]),
-        "h2": st("md_h2", "DS-Bold", "section", c["primary"]),
-        "h3": st("md_h3", "DS-Semibold", "subsection", c["text"]),
-        "eyebrow": st("md_eyebrow", "DS-Semibold", "small", c["accent"], spaceBefore=2, spaceAfter=1),
+    sub_role = "subhead" if mode == "slide" else "h3"
+    base = {
+        "eyebrow": st("md_eyebrow", "DS-Semibold", "small", c["accent"], spaceBefore=1, spaceAfter=1),
         "subtitle": st("md_subtitle", "DS-Regular", "body", c["muted"], spaceBefore=0, spaceAfter=4),
         "body": st("md_body", "DS-Regular", "body", c["text"]),
-        "callout_label": st("md_callout_label", "DS-Bold", "subsection", c["primary"], spaceBefore=0, spaceAfter=2),
+        "callout_label": st("md_callout_label", "DS-Bold", sub_role, c["primary"], spaceBefore=0, spaceAfter=2),
         "small": st("md_small", "DS-Regular", "small", c["text"]),
         "small_bold": st("md_small_bold", "DS-Semibold", "small", c["text"]),
         "table_header": st("md_table_head", "DS-Semibold", "small", c["white"]),
         "metric": st("md_metric", "DS-Bold", "metric", c["accent"], TA_CENTER, spaceBefore=2, spaceAfter=2),
         "metric_label": st("md_metric_label", "DS-Semibold", "small", c["muted"], TA_CENTER, spaceBefore=0, spaceAfter=1),
         "metric_caption": st("md_metric_cap", "DS-Regular", "small", c["muted"], TA_CENTER, spaceBefore=0, spaceAfter=0),
-        "badge_label": st("md_badge", "DS-Bold", "subsection", c["white"], TA_LEFT, spaceBefore=0, spaceAfter=0),
-        "hypo_label": st("md_hypo", "DS-Semibold", "subsection", c["text"], TA_LEFT, spaceBefore=0, spaceAfter=0),
+        "badge_label": st("md_badge", "DS-Bold", sub_role, c["white"], TA_LEFT, spaceBefore=0, spaceAfter=0),
+        "hypo_label": st("md_hypo", "DS-Semibold", sub_role, c["text"], TA_LEFT, spaceBefore=0, spaceAfter=0),
         "body_cell": st("md_body_cell", "DS-Regular", "body", c["text"], spaceBefore=0, spaceAfter=0),
     }
+
+    if mode == "document":
+        base.update({
+            "h1": st("md_h1", "DS-Bold", "h1", c["primary"]),
+            "h2": st("md_h2", "DS-Bold", "h2", c["primary"]),
+            "h3": st("md_h3", "DS-Semibold", "h3", c["text"]),
+            "h4": st("md_h4", "DS-Semibold", "h4", c["muted"]),
+        })
+    else:
+        base.update({
+            "cover": st("md_cover", "DS-Bold", "cover", c["primary"]),
+            "headline": st("md_headline", "DS-Bold", "headline", c["primary"]),
+            "subhead": st("md_subhead", "DS-Semibold", "subhead", c["text"]),
+        })
+    return base
 
 
 def inline_md(text, accent_hex=None):
     """Convert inline Markdown (bold, italic, code, links, Obsidian wikilinks) to ReportLab XML."""
-    # Obsidian wikilinks [[target|label]] or [[note]]
     text = re.sub(r"\[\[[^\]|]+\|([^\]]+)\]\]", r"\1", text)
     text = re.sub(r"\[\[([^\]]+)\]\]", r"\1", text)
-    # Standard Markdown links [label](url) -> label
     text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", text)
 
-    # Protect inline code spans before escaping
     code_spans = []
 
     def _stash_code(m):
@@ -218,7 +227,7 @@ def _strip_tone_flag(text):
     return s, tone
 
 
-def parse_diagram_block(variant, body_text, layout_name):
+def parse_diagram_block(variant, body_text, mode):
     """Parse lightweight Markdown-native diagram DSL into validated diagram dict."""
     lines = [ln.rstrip() for ln in body_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
     data = {"type": "diagram", "variant": variant}
@@ -257,12 +266,10 @@ def parse_diagram_block(variant, body_text, layout_name):
                 node["accent"] = True
             if tone == "muted":
                 node["tone"] = "muted"
-            # Detect items: a ; b ; c in any trailing segment
             cleaned = []
             for p in parts:
                 if p.lower().startswith("items:"):
-                    raw_items = p[6:].strip()
-                    node["items"] = [it.strip() for it in raw_items.split(";") if it.strip()]
+                    node["items"] = [it.strip() for it in p[6:].split(";") if it.strip()]
                 else:
                     cleaned.append(p)
             if len(cleaned) == 1:
@@ -270,18 +277,9 @@ def parse_diagram_block(variant, body_text, layout_name):
             elif len(cleaned) == 2:
                 node["title"], node["body"] = cleaned[0], cleaned[1].replace("\\n", "\n")
             elif len(cleaned) == 3:
-                node["eyebrow"], node["title"] = cleaned[0], cleaned[1]
-                if "items" in node:
-                    node["body"] = cleaned[2].replace("\\n", "\n")
-                else:
-                    node["body"] = cleaned[2].replace("\\n", "\n")
+                node["eyebrow"], node["title"], node["body"] = cleaned[0], cleaned[1], cleaned[2].replace("\\n", "\n")
             elif len(cleaned) >= 4:
-                node["eyebrow"], node["title"], node["footer"], node["caption"] = (
-                    cleaned[0],
-                    cleaned[1],
-                    cleaned[2],
-                    cleaned[3],
-                )
+                node["eyebrow"], node["title"], node["footer"], node["caption"] = cleaned[:4]
             nodes.append(node)
         data["nodes"] = nodes
 
@@ -390,7 +388,7 @@ def parse_diagram_block(variant, body_text, layout_name):
         data["nodes"] = nodes
 
     data.setdefault("eyebrow", variant.upper())
-    validate_diagram(data, "presentation" if layout_name == "slides" else "document", f"diagram({variant})")
+    validate_diagram(data, "presentation" if mode == "slide" else "document", f"diagram({variant})")
     return data
 
 
@@ -419,7 +417,7 @@ def _parse_dds_comment(line):
         return {}
 
 
-def parse_markdown(md_text, layout_name):
+def parse_markdown(md_text, mode):
     """Parse Markdown (+ Obsidian callouts + DDS comments + diagram/metrics fences) into blocks."""
     meta, body = _parse_frontmatter(md_text)
     lines = body.splitlines()
@@ -436,33 +434,28 @@ def parse_markdown(md_text, layout_name):
             i += 1
             continue
 
-        # DDS semantic annotation comment
         dds_meta = _parse_dds_comment(line)
         if dds_meta is not None:
             pending_dds = dds_meta
             i += 1
             continue
 
-        # Explicit eyebrow comment: <!-- eyebrow: WEEK 01 | ... -->
         em = re.match(r"^\s*<!--\s*eyebrow\s*:\s*(.+?)\s*-->\s*$", line, re.I)
         if em:
             pending_eyebrow = em.group(1).strip()
             i += 1
             continue
 
-        # Skip any other HTML comment
         if re.match(r"^\s*<!--.*-->\s*$", line):
             i += 1
             continue
 
-        # Page / slide break
         if re.fullmatch(r"---+", stripped):
             blocks.append({"kind": "pagebreak"})
             pending_dds = None
             i += 1
             continue
 
-        # Fenced blocks (diagram, metrics, code)
         fm = re.match(r"^```+\s*(.*)$", stripped)
         if fm:
             info = fm.group(1).strip()
@@ -476,7 +469,7 @@ def parse_markdown(md_text, layout_name):
             content = "\n".join(fence_lines)
             dm = re.match(r"^diagram\s+(steps|boundary|pipeline|layers|cycle)\b", info, re.I)
             if dm:
-                blocks.append({"kind": "diagram", "data": parse_diagram_block(dm.group(1).lower(), content, layout_name)})
+                blocks.append({"kind": "diagram", "data": parse_diagram_block(dm.group(1).lower(), content, mode)})
             elif info.lower() == "metrics":
                 metrics = _parse_metrics_block(content)
                 if metrics:
@@ -486,14 +479,14 @@ def parse_markdown(md_text, layout_name):
             pending_dds = None
             continue
 
-        # Headings
-        hm = re.match(r"^(#{1,3})\s+(.+)$", stripped)
+        # Headings (# through ####)
+        hm = re.match(r"^(#{1,4})\s+(.+)$", stripped)
         if hm:
             level = len(hm.group(1))
             raw_title = hm.group(2).strip()
             eyebrow = pending_eyebrow
             pending_eyebrow = None
-            if "::" in raw_title and level >= 2 and not eyebrow:
+            if "::" in raw_title and not eyebrow:
                 eb, rest = raw_title.split("::", 1)
                 eyebrow, raw_title = eb.strip(), rest.strip()
             blocks.append({"kind": "heading", "level": level, "text": raw_title, "eyebrow": eyebrow})
@@ -576,7 +569,7 @@ def parse_markdown(md_text, layout_name):
             pending_dds = None
             continue
 
-        # Normal paragraph (may carry DDS semantic annotation!)
+        # Normal paragraph (with optional DDS semantic promotion)
         p_lines = []
         while i < len(lines):
             cur = lines[i].strip()
@@ -595,7 +588,6 @@ def parse_markdown(md_text, layout_name):
             i += 1
         para_text = " ".join(p_lines)
 
-        # Promote DDS-annotated paragraphs automatically!
         if pending_dds:
             sems = set(pending_dds.get("semantic", []) or [])
             pres = str(pending_dds.get("presentation", "")).lower()
@@ -616,6 +608,60 @@ def parse_markdown(md_text, layout_name):
     return meta, blocks
 
 
+# ── Heading & Headline Contracts ─────────────────────────────────────────────
+
+def validate_structure(meta, blocks, mode):
+    """Enforce mode-specific heading rules:
+    - document: hierarchical headings (H1 <= 1 at top, no level skips such as H1 -> H3 or H2 -> H4)
+    - slide: every slide must have exactly one top headline (# or ##, or frontmatter title on slide 1)
+    """
+    if mode == "document":
+        has_h1 = bool(meta.get("title"))
+        current_level = 1 if has_h1 else 0
+        for blk in blocks:
+            if blk["kind"] != "heading":
+                continue
+            lvl = blk["level"]
+            if lvl == 1:
+                if has_h1:
+                    raise ValueError(
+                        f"Document mode allows at most one H1 title (duplicate H1: '{blk['text']}'); use ## for sections"
+                    )
+                has_h1 = True
+                current_level = 1
+                continue
+            if current_level == 0 and lvl > 2:
+                raise ValueError(
+                    f"Document heading hierarchy violated: H{lvl} ('{blk['text']}') cannot appear before H1/H2"
+                )
+            if current_level > 0 and lvl > current_level + 1:
+                raise ValueError(
+                    f"Document heading hierarchy violated: jumped from H{current_level} to H{lvl} ('{blk['text']}')"
+                )
+            current_level = lvl
+    else:
+        # Split blocks into slides by pagebreak
+        slides = [[]]
+        for blk in blocks:
+            if blk["kind"] == "pagebreak":
+                slides.append([])
+            else:
+                slides[-1].append(blk)
+
+        for idx, sblocks in enumerate(slides, start=1):
+            headlines = [b for b in sblocks if b["kind"] == "heading" and b["level"] in {1, 2}]
+            has_cover = idx == 1 and bool(meta.get("title"))
+            total_headlines = len(headlines) + (1 if has_cover else 0)
+            if total_headlines == 0:
+                raise ValueError(
+                    f"Slide {idx} is missing a headline: every slide in slide layout requires a top # or ## headline"
+                )
+            if total_headlines > 1:
+                raise ValueError(
+                    f"Slide {idx} has {total_headlines} headlines; use at most one # or ## headline per slide (use ### for subheads)"
+                )
+
+
 def _smart_col_widths(columns, rows, total_w):
     def _visual_len(s):
         return sum(1.7 if ord(ch) > 127 else 1.0 for ch in s)
@@ -624,7 +670,6 @@ def _smart_col_widths(columns, rows, total_w):
     scores = []
     for c_idx in range(n):
         col_lens = [_visual_len(columns[c_idx]) * 1.1] + [_visual_len(r[c_idx]) for r in rows]
-        # Blend median-ish and max so one long cell doesn't crush other columns
         scores.append(max(8.0, min(65.0, (max(col_lens) + sum(col_lens) / len(col_lens)) * 0.5)))
     total_s = sum(scores)
     raw = [total_w * (s / total_s) for s in scores]
@@ -634,46 +679,52 @@ def _smart_col_widths(columns, rows, total_w):
     return [w * scale for w in clamped]
 
 
-def blocks_to_flowables(meta, blocks, tokens, style, content_width, presentation):
+def blocks_to_flowables(meta, blocks, tokens, style, content_width, mode):
     c = tokens["color"]
-    gap = tokens["spacing"]["presentation_row_gap" if presentation else "document_row_gap"]
+    presentation = mode == "slide"
+    gap = tokens["spacing"]["row_gap"]
     col_gap = tokens["spacing"]["column_gap"]
     story = []
 
-    # Optional frontmatter cover header
     if meta.get("title"):
         if meta.get("eyebrow"):
             story.append(Paragraph(inline_md(meta["eyebrow"]), style["eyebrow"]))
-        story.append(Paragraph(inline_md(meta["title"]), style["h1"]))
+        title_style = style["cover"] if presentation else style["h1"]
+        story.append(Paragraph(inline_md(meta["title"]), title_style))
         if meta.get("subtitle"):
             story.append(Paragraph(inline_md(meta["subtitle"]), style["subtitle"]))
         story.append(Spacer(1, gap * 0.6))
 
-    idx = 0
-    while idx < len(blocks):
-        blk = blocks[idx]
+    slide_index = 1
+    for blk in blocks:
         kind = blk["kind"]
 
         if kind == "pagebreak":
             story.append(PageBreak())
-            idx += 1
+            slide_index += 1
             continue
 
         if kind == "heading":
             h_flow = []
             if blk.get("eyebrow"):
                 h_flow.append(Paragraph(inline_md(blk["eyebrow"]), style["eyebrow"]))
-            st_key = {1: "h1", 2: "h2", 3: "h3"}.get(blk["level"], "h3")
+            if presentation:
+                if blk["level"] == 1 and slide_index == 1 and not meta.get("title"):
+                    st_key = "cover"
+                elif blk["level"] in {1, 2}:
+                    st_key = "headline"
+                else:
+                    st_key = "subhead"
+            else:
+                st_key = {1: "h1", 2: "h2", 3: "h3", 4: "h4"}.get(blk["level"], "h4")
             h_flow.append(Paragraph(inline_md(blk["text"]), style[st_key]))
             story.append(KeepTogether(h_flow))
-            story.append(Spacer(1, gap * 0.35))
-            idx += 1
+            story.append(Spacer(1, gap * (0.45 if presentation else 0.3)))
             continue
 
         if kind == "paragraph":
             story.append(Paragraph(inline_md(blk["text"], c["primary"]), style["body"]))
             story.append(Spacer(1, gap * 0.7))
-            idx += 1
             continue
 
         if kind == "callout":
@@ -684,7 +735,6 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, presentation
                 children.append(Paragraph(inline_md(blk["body"], c["primary"]), style["body"]))
             story.append(AccentBlock(children, tokens, c["accent"]))
             story.append(Spacer(1, gap))
-            idx += 1
             continue
 
         if kind == "decision":
@@ -704,7 +754,6 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, presentation
             ]))
             story.append(tbl)
             story.append(Spacer(1, gap))
-            idx += 1
             continue
 
         if kind == "hypothesis":
@@ -723,7 +772,6 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, presentation
             ]))
             story.append(tbl)
             story.append(Spacer(1, gap))
-            idx += 1
             continue
 
         if kind == "metrics":
@@ -751,7 +799,6 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, presentation
             ]))
             story.append(grid)
             story.append(Spacer(1, gap))
-            idx += 1
             continue
 
         if kind == "table":
@@ -771,7 +818,6 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, presentation
             ]))
             story.append(tbl)
             story.append(Spacer(1, gap))
-            idx += 1
             continue
 
         if kind == "list":
@@ -779,7 +825,6 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, presentation
                 prefix = f"{l_idx + 1}. " if blk.get("ordered") else "• "
                 story.append(Paragraph(prefix + inline_md(item, c["primary"]), style["body"]))
             story.append(Spacer(1, gap * 0.7))
-            idx += 1
             continue
 
         if kind == "checklist":
@@ -805,18 +850,17 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, presentation
             ]))
             story.append(tbl)
             story.append(Spacer(1, gap))
-            idx += 1
             continue
 
         if kind == "diagram":
             ddata = blk["data"]
             items = []
             if ddata.get("title"):
-                items.append(Paragraph(inline_md(ddata["title"]), style["h3"]))
+                sub_key = "subhead" if presentation else "h3"
+                items.append(Paragraph(inline_md(ddata["title"]), style[sub_key]))
             items.append(DiagramFlowable(ddata, tokens, presentation=presentation))
             story.append(KeepTogether(items))
             story.append(Spacer(1, gap))
-            idx += 1
             continue
 
         if kind == "code":
@@ -831,28 +875,26 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, presentation
             ]))
             story.append(tbl)
             story.append(Spacer(1, gap))
-            idx += 1
             continue
-
-        idx += 1
 
     return story
 
 
-def render_markdown_pdf(md_path, skin_path, layout_name, output_path, font_dir, expect_pages=None, export_png_dir=None, png_dpi=144):
-    tokens, layout = load_ttl_skin(skin_path, layout_name)
-    presentation = layout["name"] == "presentation"
+def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir, expect_pages=None, export_png_dir=None, png_dpi=144):
+    tokens, layout = load_design_system(layout_spec, theme_spec)
+    mode = layout["mode"]
+    presentation = mode == "slide"
     register_fonts(tokens, font_dir)
-    style = build_styles(tokens, presentation)
+    style = build_styles(tokens, mode)
 
     md_text = md_path.read_text(encoding="utf-8")
-    meta, blocks = parse_markdown(md_text, layout_name)
+    meta, blocks = parse_markdown(md_text, mode)
+    validate_structure(meta, blocks, mode)
 
-    # Derive doc title from frontmatter or first H1
     doc_title = meta.get("title")
     if not doc_title:
         for b in blocks:
-            if b["kind"] == "heading" and b["level"] == 1:
+            if b["kind"] == "heading" and b["level"] in {1, 2}:
                 doc_title = b["text"]
                 break
     doc_title = doc_title or md_path.stem
@@ -905,8 +947,8 @@ def render_markdown_pdf(md_path, skin_path, layout_name, output_path, font_dir, 
         bottomMargin=bottom,
         title=doc_title,
     )
-    doc.addPageTemplates(PageTemplate(id=layout["name"], frames=[frame], onPage=chrome))
-    story = blocks_to_flowables(meta, blocks, tokens, style, content_width, presentation)
+    doc.addPageTemplates(PageTemplate(id=mode, frames=[frame], onPage=chrome))
+    story = blocks_to_flowables(meta, blocks, tokens, style, content_width, mode)
     doc.build(story)
 
     count = len(PdfReader(str(output_path)).pages)
@@ -927,8 +969,8 @@ def main():
     a = parse_args()
     render_markdown_pdf(
         a.input,
-        a.skin,
         a.layout,
+        a.theme,
         a.output,
         a.font_dir,
         a.expect_pages,

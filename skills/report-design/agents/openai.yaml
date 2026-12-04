@@ -1,0 +1,4 @@
+interface:
+  display_name: "Report Design (문서·슬라이드 디자인 시스템)"
+  short_description: "Markdown(.md)과 {layout, theme}.ttl로 A4 문서·16:9 슬라이드 PDF 및 벡터 다이어그램 생성"
+  default_prompt: "Use $report-design to convert a Markdown (.md) document (including DDS-rendered Markdown or Obsidian notes) into a polished Korean A4 document with hierarchical headings or a 16:9 slide deck with per-slide headlines and diagram-design style vector diagrams using {layout, theme}.ttl."

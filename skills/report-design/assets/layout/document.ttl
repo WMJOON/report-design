@@ -1,0 +1,36 @@
+@prefix rd: <https://example.org/ontology/report-design#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Fixed A4 Document layout & hierarchical heading typography.
+# Themes (assets/theme/*.ttl) supply only font-family and colors.
+
+rd:DocumentLayout a rd:Layout ;
+    rdfs:label "A4 Portrait Document Layout"@en , "A4 세로 문서 레이아웃"@ko ;
+    rd:layoutMode "document" ;
+    rd:canvasKind "A4" ;
+    rd:orientation "portrait" ;
+    rd:marginTopMm "18"^^xsd:decimal ;
+    rd:marginRightMm "17"^^xsd:decimal ;
+    rd:marginBottomMm "16"^^xsd:decimal ;
+    rd:marginLeftMm "17"^^xsd:decimal ;
+    rd:headerMm "0"^^xsd:decimal ;
+    rd:footerMm "10"^^xsd:decimal ;
+
+    # Fixed document spacing (points)
+    rd:accentInset "8"^^xsd:decimal ;
+    rd:columnGap "12"^^xsd:decimal ;
+    rd:rowGap "8"^^xsd:decimal ;
+    rd:paragraphGap "5"^^xsd:decimal ;
+
+    # Fixed hierarchical heading typography (H1 > H2 > H3 > H4 > Body > Small)
+    rd:hasTypography
+        rd:DocH1 , rd:DocH2 , rd:DocH3 , rd:DocH4 , rd:DocBody , rd:DocSmall , rd:DocMetric .
+
+rd:DocH1     a rd:TypographyRole ; rd:role "h1"     ; rd:fontSize "20.5"^^xsd:decimal ; rd:leading "27"^^xsd:decimal   ; rd:spaceBefore "2"^^xsd:decimal ; rd:spaceAfter "5"^^xsd:decimal .
+rd:DocH2     a rd:TypographyRole ; rd:role "h2"     ; rd:fontSize "13.5"^^xsd:decimal ; rd:leading "18"^^xsd:decimal   ; rd:spaceBefore "8"^^xsd:decimal ; rd:spaceAfter "4"^^xsd:decimal .
+rd:DocH3     a rd:TypographyRole ; rd:role "h3"     ; rd:fontSize "10.5"^^xsd:decimal ; rd:leading "15"^^xsd:decimal   ; rd:spaceBefore "6"^^xsd:decimal ; rd:spaceAfter "3"^^xsd:decimal .
+rd:DocH4     a rd:TypographyRole ; rd:role "h4"     ; rd:fontSize "9.5"^^xsd:decimal  ; rd:leading "13.5"^^xsd:decimal ; rd:spaceBefore "4"^^xsd:decimal ; rd:spaceAfter "2"^^xsd:decimal .
+rd:DocBody   a rd:TypographyRole ; rd:role "body"   ; rd:fontSize "8.9"^^xsd:decimal  ; rd:leading "13.8"^^xsd:decimal ; rd:spaceBefore "0"^^xsd:decimal ; rd:spaceAfter "0"^^xsd:decimal .
+rd:DocSmall  a rd:TypographyRole ; rd:role "small"  ; rd:fontSize "7.6"^^xsd:decimal  ; rd:leading "11"^^xsd:decimal   ; rd:spaceBefore "0"^^xsd:decimal ; rd:spaceAfter "0"^^xsd:decimal .
+rd:DocMetric a rd:TypographyRole ; rd:role "metric" ; rd:fontSize "18"^^xsd:decimal    ; rd:leading "22"^^xsd:decimal   ; rd:spaceBefore "3"^^xsd:decimal ; rd:spaceAfter "3"^^xsd:decimal .

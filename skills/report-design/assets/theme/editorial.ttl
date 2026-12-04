@@ -1,0 +1,30 @@
+@prefix rd: <https://example.org/ontology/report-design#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+# Editorial Theme — font-family and colors only.
+# Typography scale and page geometry are fixed in assets/layout/{document,slide}.ttl.
+
+rd:EditorialTheme a rd:Theme ;
+    rdfs:label "Editorial Coursebook & Diagram Theme"@en , "에디토리얼 테마"@ko ;
+    rd:fontFamily "Noto Sans KR" ;
+    rd:defaultFooterRight "" ;
+
+    # Document colors (WCAG validated against white)
+    rd:primaryColor "#17365D" ;
+    rd:accentColor "#BF4520" ;
+    rd:textColor "#2D3142" ;
+    rd:mutedColor "#4F5D75" ;
+    rd:surfaceColor "#F4F6F8" ;
+    rd:surfaceAccentColor "#FBF0EC" ;
+    rd:borderColor "#D7DEE5" ;
+    rd:whiteColor "#FFFFFF" ;
+
+    # Vector diagram colors (WCAG validated against diagramPaper)
+    rd:diagramPaper "#F5F5F5" ;
+    rd:diagramPaper2 "#ECECEC" ;
+    rd:diagramInk "#2D3142" ;
+    rd:diagramMuted "#4F5D75" ;
+    rd:diagramSoft "#5A6580" ;
+    rd:diagramRule "#BFC0C0" ;
+    rd:diagramAccent "#BF4520" ;
+    rd:diagramAccentTint "#FBF0EC" .
