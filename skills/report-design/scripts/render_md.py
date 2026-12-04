@@ -12,13 +12,20 @@ from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from diagram_components import DiagramFlowable, validate_diagram
+from diagram_components import (
+    DIAGRAM_VARIANTS,
+    EXTENDED_DIAGRAM_VARIANTS,
+    DiagramFlowable,
+    parse_extended_diagram,
+    validate_diagram,
+)
 from PIL import Image as PILImage
 from pypdf import PdfReader
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
+from reportlab.graphics import renderPDF
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -384,6 +391,11 @@ def _strip_tone_flag(text):
 
 def parse_diagram_block(variant, body_text, mode):
     """Parse lightweight Markdown-native diagram DSL into validated diagram dict."""
+    if variant in EXTENDED_DIAGRAM_VARIANTS:
+        data = parse_extended_diagram(variant, body_text)
+        data.setdefault("eyebrow", variant.upper())
+        validate_diagram(data, "presentation" if mode == "slide" else "document", f"diagram({variant})")
+        return data
     lines = [ln.rstrip() for ln in body_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
     data = {"type": "diagram", "variant": variant}
     kv_keys = {"eyebrow", "title", "caption", "direction", "center", "center_label", "connect", "foundation"}
@@ -638,7 +650,7 @@ def parse_markdown(md_text, mode):
             if i < len(lines):
                 i += 1
             content = "\n".join(fence_lines)
-            dm = re.match(r"^diagram\s+(steps|boundary|pipeline|layers|cycle)\b", info, re.I)
+            dm = re.match(rf"^diagram\s+({'|'.join(sorted(DIAGRAM_VARIANTS))})\b", info, re.I)
             cm = re.match(r"^columns\s+([23])\b", info, re.I)
             gm = re.match(r"^grid\s+2x2\b", info, re.I)
             if dm:
@@ -1012,6 +1024,328 @@ def _glue_headings(story):
     return out
 
 
+def _load_svg_drawing(path):
+    """Read an SVG as a ReportLab Drawing (vector) with svglib."""
+    try:
+        from svglib.svglib import svg2rlg
+    except ImportError as exc:
+        raise RuntimeError(
+            "SVG 그림에는 svglib가 필요합니다. scripts/setup_venv.sh를 다시 실행하거나 pip install svglib 하세요."
+        ) from exc
+    drawing = svg2rlg(str(path))
+    if drawing is None or not drawing.width or not drawing.height:
+        raise ValueError(f"SVG를 읽지 못했습니다: {path}")
+    _add_svg_arrowheads(drawing, path)
+    _apply_svg_text_weights(drawing, path)
+    _theme_svg_fonts(drawing)
+    return drawing
+
+
+def _svg_local(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def _svg_prop(elem, name):
+    """Presentation property from the attribute or from the inline style attribute."""
+    for part in (elem.get("style") or "").split(";"):
+        if ":" in part:
+            key, value = part.split(":", 1)
+            if key.strip() == name:
+                return value.strip()
+    return elem.get(name)
+
+
+def _svg_numbers(text):
+    return [float(v) for v in re.findall(r"-?\d*\.?\d+(?:[eE][-+]?\d+)?", text or "")]
+
+
+def _svg_marker_outline(marker):
+    """(points, fill) of a marker's first polygon or straight-line path; None when it has curves or relative commands."""
+    for child in marker.iter():
+        tag = _svg_local(child.tag)
+        if tag == "polygon":
+            nums = _svg_numbers(child.get("points"))
+            return list(zip(nums[0::2], nums[1::2])), _svg_prop(child, "fill") or _svg_prop(marker, "fill")
+        if tag == "path":
+            tokens = re.findall(r"[A-Za-z]|-?\d*\.?\d+(?:[eE][-+]?\d+)?", child.get("d", ""))
+            pts, cmd, cur, i = [], None, (0.0, 0.0), 0
+            while i < len(tokens):
+                tok = tokens[i]
+                if tok.isalpha():
+                    cmd = tok
+                    i += 1
+                    if cmd in "Zz":
+                        continue
+                    if cmd not in "MLHV":
+                        return None
+                    continue
+                if cmd == "M" or cmd == "L":
+                    cur = (float(tokens[i]), float(tokens[i + 1]))
+                    i += 2
+                elif cmd == "H":
+                    cur = (float(tokens[i]), cur[1])
+                    i += 1
+                elif cmd == "V":
+                    cur = (cur[0], float(tokens[i]))
+                    i += 1
+                else:
+                    return None
+                pts.append(cur)
+            return pts, _svg_prop(child, "fill") or _svg_prop(marker, "fill")
+    return None
+
+
+def _svg_end_points(elem, tag):
+    """Coordinates of a line/polyline/path element as (x, y) pairs in its own user space (first and last points used)."""
+    if tag == "line":
+        return [(float(elem.get("x1", 0)), float(elem.get("y1", 0))), (float(elem.get("x2", 0)), float(elem.get("y2", 0)))]
+    if tag == "polyline":
+        nums = _svg_numbers(elem.get("points"))
+        return list(zip(nums[0::2], nums[1::2]))
+    return None
+
+
+def _add_svg_arrowheads(drawing, svg_path):
+    """svglib drops SVG markers (marker-start / marker-end). Draw those arrowheads as filled polygons
+    next to their line so they keep the SVG's position and direction. Unsupported cases are skipped with a warning."""
+    import math
+    import xml.etree.ElementTree as ET
+    from reportlab.graphics import shapes
+
+    root = ET.parse(str(svg_path)).getroot()
+    markers = {m.get("id"): m for m in root.iter() if _svg_local(m.tag) == "marker" and m.get("id")}
+    targets = []  # (svg element, tag, marker ids for start/end, stroke color, stroke width)
+    for elem in root.iter():
+        tag = _svg_local(elem.tag)
+        if tag not in ("line", "polyline", "path"):
+            continue
+        refs = {}
+        for name in ("marker-start", "marker-end"):
+            value = _svg_prop(elem, name) or ""
+            m = re.search(r"url\(\s*['\"]?#([^'\")\s]+)", value)
+            if m:
+                refs[name] = m.group(1)
+        if refs:
+            targets.append((elem, tag, refs))
+    if not targets:
+        return
+
+    shape_list = []  # (parent group, shape) in document order
+    def collect(node):
+        for child in getattr(node, "contents", None) or []:
+            if isinstance(child, (shapes.Line, shapes.PolyLine, shapes.Path)):
+                shape_list.append((node, child))
+            collect(child)
+    collect(drawing)
+    if len(shape_list) < len(targets):
+        print(f"경고: SVG 화살표 {len(targets)}개 중 일부를 대응하는 선에 맞출 수 없어 건너뜁니다.", file=sys.stderr)
+        return
+
+    for (elem, tag, refs), (parent, shape) in zip(targets, shape_list):
+        pts = ([(shape.x1, shape.y1), (shape.x2, shape.y2)] if isinstance(shape, shapes.Line)
+               else list(zip(shape.points[0::2], shape.points[1::2])))
+        svg_pts = _svg_end_points(elem, tag)
+        if svg_pts is not None and (abs(svg_pts[0][0] - pts[0][0]) > 0.01 or abs(svg_pts[0][1] - pts[0][1]) > 0.01):
+            print(f"경고: SVG 화살표 대응 실패({tag}), 건너뜁니다.", file=sys.stderr)
+            continue
+        if len(pts) < 2:
+            continue
+        stroke = _svg_prop(elem, "stroke") or "#000000"
+        width = float(_svg_prop(elem, "stroke-width") or 1.0)
+        for name, at_start in (("marker-start", True), ("marker-end", False)):
+            if name not in refs:
+                continue
+            marker = markers.get(refs[name])
+            outline = _svg_marker_outline(marker) if marker is not None else None
+            if outline is None:
+                print(f"경고: 화살표 머리 {refs[name]}을(를) 그릴 수 없어 건너뜁니다(곡선 또는 지원하지 않는 모양).", file=sys.stderr)
+                continue
+            poly, fill = outline
+            ref_x = float(marker.get("refX", 0))
+            ref_y = float(marker.get("refY", 0))
+            scale = width if marker.get("markerUnits", "strokeWidth") == "strokeWidth" else 1.0
+            orient = marker.get("orient", "auto")
+            if at_start:
+                tip, nxt = pts[0], pts[1]
+            else:
+                tip, nxt = pts[-1], pts[-2]
+            # Direction of travel: forward along the path at the end, forward (start -> next) at the start.
+            dx, dy = (nxt[0] - tip[0], nxt[1] - tip[1]) if at_start else (tip[0] - nxt[0], tip[1] - nxt[1])
+            norm = (dx * dx + dy * dy) ** 0.5
+            if norm == 0:
+                continue
+            ux, uy = dx / norm, dy / norm
+            if at_start and orient == "auto-start-reverse":
+                ux, uy = -ux, -uy
+            if orient not in ("auto", "auto-start-reverse"):
+                try:
+                    ang = float(orient) * 3.141592653589793 / 180.0
+                    ux, uy = math.cos(ang), math.sin(ang)
+                except ValueError:
+                    pass
+            nx, ny = -uy, ux
+            flat = []
+            for qx, qy in poly:
+                lx, ly = (qx - ref_x) * scale, (qy - ref_y) * scale
+                flat += [tip[0] + lx * ux + ly * nx, tip[1] + lx * uy + ly * ny]
+            color = fill if fill and fill not in ("none", "context-stroke") else stroke
+            try:
+                fill_color = colors.HexColor(color)
+            except Exception:
+                fill_color = colors.black
+            arrow = shapes.Polygon(flat, fillColor=fill_color, strokeColor=None, strokeWidth=0)
+            index = next(i for i, c in enumerate(parent.contents) if c is shape)
+            parent.contents.insert(index + 1, arrow)
+
+
+def _svg_css_rules(root):
+    """(selector, declarations) pairs from every <style> element, comments and @import removed."""
+    css = "".join(_svg_local(e.tag) == "style" and (e.text or "") or "" for e in root.iter())
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    css = re.sub(r"@import[^;]*;", "", css)
+    rules = []
+    for sels, body in re.findall(r"([^{}]+)\{([^}]*)\}", css):
+        decls = {}
+        for part in body.split(";"):
+            if ":" in part:
+                key, value = part.split(":", 1)
+                decls[key.strip()] = value.strip()
+        for sel in sels.split(","):
+            if sel.strip():
+                rules.append((sel.strip(), decls))
+    return rules
+
+
+def _svg_compound_matches(comp, elem):
+    tag = re.match(r"[A-Za-z][\w-]*", comp)
+    if tag and _svg_local(elem.tag) != tag.group(0):
+        return False
+    if any(elem.get("id") != i for i in re.findall(r"#([\w-]+)", comp)):
+        return False
+    classes = (elem.get("class") or "").split()
+    return all(c in classes for c in re.findall(r"\.([\w-]+)", comp))
+
+
+def _svg_selector_matches(selector, elem, parents):
+    """Simple selectors only: compound parts joined by descendant combinators."""
+    parts = selector.split()
+    if not parts or not _svg_compound_matches(parts[-1], elem):
+        return False
+    idx, node = len(parts) - 2, parents.get(elem)
+    while idx >= 0 and node is not None:
+        if _svg_compound_matches(parts[idx], node):
+            idx -= 1
+        node = parents.get(node)
+    return idx < 0
+
+
+def _svg_own_weight(elem, rules, parents):
+    """font-weight declared on this element: presentation attribute < matching CSS rules (by specificity) < style attribute."""
+    value = elem.get("font-weight")
+    matched = []
+    for order, (sel, decls) in enumerate(rules):
+        if "font-weight" in decls and _svg_selector_matches(sel, elem, parents):
+            spec = sum(100 for _ in re.findall(r"#", sel)) + sum(10 for _ in re.findall(r"\.", sel))
+            matched.append((spec, order, decls["font-weight"]))
+    if matched:
+        value = sorted(matched)[-1][2]
+    for part in (elem.get("style") or "").split(";"):
+        if ":" in part:
+            key, val = part.split(":", 1)
+            if key.strip() == "font-weight":
+                value = val.strip()
+    return value
+
+
+def _svg_weight_value(value):
+    if value is None:
+        return None
+    v = str(value).strip().lower()
+    if v == "bold":
+        return 700
+    if v == "normal":
+        return 400
+    try:
+        return int(float(v))
+    except ValueError:
+        return None
+
+
+def _apply_svg_text_weights(drawing, svg_path):
+    """svglib ignores font weights given by CSS classes and does not always carry numeric weights into the
+    font name. Resolve each <text>'s weight from attribute, <style> rules, and inline style (closest ancestor wins),
+    then map it: 600 and up to 699 -> DS-Semibold, 700 and up -> DS-Bold, otherwise DS-Regular."""
+    import xml.etree.ElementTree as ET
+    from reportlab.graphics import shapes
+
+    root = ET.parse(str(svg_path)).getroot()
+    parents = {child: parent for parent in root.iter() for child in parent}
+    rules = _svg_css_rules(root)
+    texts = []
+    for elem in root.iter():
+        if _svg_local(elem.tag) != "text":
+            continue
+        weight = None
+        node = elem
+        while node is not None and weight is None:
+            weight = _svg_weight_value(_svg_own_weight(node, rules, parents))
+            node = parents.get(node)
+        texts.append((" ".join("".join(elem.itertext()).split()), weight))
+
+    strings = []
+    def collect(node):
+        for child in getattr(node, "contents", None) or []:
+            if isinstance(child, shapes.String):
+                strings.append(child)
+            collect(child)
+    collect(drawing)
+    if len(strings) != len(texts) or any(" ".join((s.text or "").split()) != t for s, (t, _) in zip(strings, texts)):
+        print("경고: SVG 글자와 굵기를 대응시키지 못해 글꼴 이름 기준으로만 맞춥니다.", file=sys.stderr)
+        return
+    for s, (_, weight) in zip(strings, texts):
+        if weight is None:
+            continue
+        s.fontName = "DS-Bold" if weight >= 700 else "DS-Semibold" if weight >= 600 else "DS-Regular"
+
+
+def _theme_svg_fonts(node):
+    """Give SVG text the theme fonts: names not registered here (Inter, Pretendard, sans-serif,
+    Times New Roman, ...) and the built-in Helvetica/Times/Courier become DS-Regular, or DS-Bold/DS-Semibold
+    when the name asks for bold/semibold. Names already starting with DS- are kept."""
+    from reportlab.graphics import shapes
+
+    for child in getattr(node, "contents", None) or []:
+        if isinstance(child, shapes.String) and not (child.fontName or "").startswith("DS-"):
+            lowered = (child.fontName or "").lower()
+            if "semibold" in lowered:
+                child.fontName = "DS-Semibold"
+            elif "bold" in lowered:
+                child.fontName = "DS-Bold"
+            else:
+                child.fontName = "DS-Regular"
+        _theme_svg_fonts(child)
+
+
+class SvgFlowable(Flowable):
+    """Draws a parsed SVG drawing as vector content, uniformly scaled to the given width and height."""
+
+    def __init__(self, drawing, width, height):
+        super().__init__()
+        self.drawing = drawing
+        self.width = width
+        self.height = height
+
+    def wrap(self, avail_width, avail_height):
+        return self.width, self.height
+
+    def draw(self):
+        s = self.width / self.drawing.width
+        self.canv.saveState()
+        self.canv.scale(s, s)
+        renderPDF.draw(self.drawing, self.canv, 0, 0)
+        self.canv.restoreState()
+
+
 def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=None):
     c = tokens["color"]
     presentation = mode == "slide"
@@ -1314,13 +1648,27 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 img_path = (base_dir / img_path).resolve()
             if not img_path.exists():
                 raise FileNotFoundError(f"Markdown image not found: {img_path}")
-            with PILImage.open(img_path) as im:
-                iw, ih = im.size
             max_w = content_width
             max_h = (frame_height * 0.72) if presentation else (frame_height * 0.65)
-            scale = min(max_w / iw, max_h / ih)
-            rl_img = RLImage(str(img_path), width=iw * scale, height=ih * scale)
-            rl_img.hAlign = "CENTER"
+            if img_path.suffix.lower() == ".svg":
+                # SVG stays vector: svglib reads it, and it is scaled uniformly to the same max box as PNG.
+                drawing = _load_svg_drawing(img_path)
+                scale = min(max_w / drawing.width, max_h / drawing.height)
+                svg_flow = SvgFlowable(drawing, drawing.width * scale, drawing.height * scale)
+                rl_img = Table([[svg_flow]], colWidths=[content_width], hAlign="CENTER")
+                rl_img.setStyle(TableStyle([
+                    ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                    ("TOPPADDING", (0, 0), (-1, -1), 0),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                ]))
+            else:
+                with PILImage.open(img_path) as im:
+                    iw, ih = im.size
+                scale = min(max_w / iw, max_h / ih)
+                rl_img = RLImage(str(img_path), width=iw * scale, height=ih * scale)
+                rl_img.hAlign = "CENTER"
             items = [rl_img]
             if blk.get("caption"):
                 items.append(Spacer(1, 4))

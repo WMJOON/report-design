@@ -81,6 +81,23 @@ dv:Cycle a dv:StructuralDiagram ;
     dv:recommendedMaxItems 4 ;
     dv:whenToUse "Closed recurring feedback loops (3 or 4 nodes) with center goal."@en .
 
+dv:Timeline a dv:StructuralDiagram ;
+    skos:prefLabel "Milestone Timeline"@en , "마일스톤 타임라인"@ko ;
+    dv:fenceKeyword "timeline" ;
+    dv:renderEngine "native" ;
+    dv:diagramDesignRef "references/type-timeline.md" ;
+    dv:maxAccents 2 ;
+    dv:recommendedMaxItems 6 ;
+    dv:whenToUse "Dated milestones on one horizontal axis (3-6 on A4, 3-5 on 16:9)."@en .
+
+dv:Compare a dv:StructuralDiagram ;
+    skos:prefLabel "Option Comparison Cards"@en , "대안 비교 카드"@ko ;
+    dv:fenceKeyword "compare" ;
+    dv:renderEngine "native" ;
+    dv:maxAccents 2 ;
+    dv:recommendedMaxItems 4 ;
+    dv:whenToUse "2-4 alternatives side by side against shared criterion rows; mark the recommended option."@en .
+
 dv:Architecture a dv:StructuralDiagram ;
     skos:prefLabel "System Architecture"@en , "시스템 아키텍처"@ko ;
     dv:fenceKeyword "architecture" ;
@@ -90,45 +107,54 @@ dv:Architecture a dv:StructuralDiagram ;
     dv:recommendedMaxItems 9 ;
     dv:whenToUse "Source -> Core -> Store/Consumer system topology; render with diagram-design and embed via ![alt](png)."@en .
 
-# 2. Matrix, Hierarchy & Set Diagrams (via diagram-design templates) ----------
+# 2. Matrix, Hierarchy & Set Diagrams ----------------------------------------
 
 dv:Quadrant a dv:MatrixHierarchy ;
     skos:prefLabel "2x2 Quadrant"@en , "사분면 매트릭스"@ko ;
     dv:fenceKeyword "quadrant" ;
-    dv:renderEngine "diagram-design" ;
+    dv:renderEngine "native" ;
     dv:diagramDesignRef "references/type-quadrant.md" ;
     dv:maxAccents 2 ;
-    dv:recommendedMaxItems 12 ;
+    dv:recommendedMaxItems 16 ;
     dv:whenToUse "Two-axis strategic positioning (e.g. Impact vs Effort, Skill vs Domain)."@en .
 
 dv:Tree a dv:MatrixHierarchy ;
-    skos:prefLabel "Decomposition Tree"@en , "계층 트리"@ko ;
+    skos:prefLabel "Decomposition Tree / Org Chart"@en , "계층 트리·조직도"@ko ;
     dv:fenceKeyword "tree" ;
-    dv:renderEngine "diagram-design" ;
+    dv:renderEngine "native" ;
     dv:diagramDesignRef "references/type-tree.md" ;
     dv:maxAccents 2 ;
-    dv:recommendedMaxItems 12 ;
-    dv:whenToUse "Root-to-branch-to-leaf decomposition or taxonomy."@en .
+    dv:recommendedMaxItems 21 ;
+    dv:whenToUse "Root-to-branch-to-leaf decomposition, taxonomy, or org chart (3 levels)."@en .
 
 dv:Venn a dv:MatrixHierarchy ;
     skos:prefLabel "Venn Overlap"@en , "벤 다이어그램"@ko ;
     dv:fenceKeyword "venn" ;
-    dv:renderEngine "diagram-design" ;
+    dv:renderEngine "native" ;
     dv:diagramDesignRef "references/type-venn.md" ;
     dv:maxAccents 2 ;
     dv:recommendedMaxItems 3 ;
     dv:whenToUse "Intersection and shared scope across 2 or 3 domains."@en .
 
 dv:Pyramid a dv:MatrixHierarchy ;
-    skos:prefLabel "Pyramid / Funnel"@en , "피라미드"@ko ;
+    skos:prefLabel "Pyramid"@en , "피라미드"@ko ;
     dv:fenceKeyword "pyramid" ;
-    dv:renderEngine "diagram-design" ;
+    dv:renderEngine "native" ;
     dv:diagramDesignRef "references/type-pyramid.md" ;
     dv:maxAccents 2 ;
     dv:recommendedMaxItems 5 ;
-    dv:whenToUse "Hierarchical foundation-to-apex layers or narrowing funnel stages."@en .
+    dv:whenToUse "Hierarchical foundation-to-apex layers, listed top (narrowest) first."@en .
 
-# 3. Quantitative Charts (via diagram-design templates) -----------------------
+dv:Funnel a dv:MatrixHierarchy ;
+    skos:prefLabel "Funnel"@en , "퍼널"@ko ;
+    dv:fenceKeyword "funnel" ;
+    dv:renderEngine "native" ;
+    dv:diagramDesignRef "references/type-pyramid.md" ;
+    dv:maxAccents 2 ;
+    dv:recommendedMaxItems 6 ;
+    dv:whenToUse "Narrowing conversion or filtering stages with an optional value per stage."@en .
+
+# 3. Quantitative Charts (gantt native; others via diagram-design templates) ---
 
 dv:Radar a dv:QuantitativeChart ;
     skos:prefLabel "Radar / Spider Chart"@en , "레이더 차트"@ko ;
@@ -151,11 +177,11 @@ dv:BarChart a dv:QuantitativeChart ;
 dv:Gantt a dv:QuantitativeChart ;
     skos:prefLabel "Gantt Schedule"@en , "간트 차트"@ko ;
     dv:fenceKeyword "gantt" ;
-    dv:renderEngine "diagram-design" ;
+    dv:renderEngine "native" ;
     dv:diagramDesignRef "references/type-gantt.md" ;
     dv:maxAccents 2 ;
     dv:recommendedMaxItems 8 ;
-    dv:whenToUse "Time-bounded workstreams, milestones, and parallel schedule overlap."@en .
+    dv:whenToUse "Time-bounded workstreams as bars over up to 12 column ticks, showing parallel overlap."@en .
 
 dv:LineChart a dv:QuantitativeChart ;
     skos:prefLabel "Line Chart"@en , "선형 추이 차트"@ko ;

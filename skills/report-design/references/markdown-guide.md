@@ -51,8 +51,27 @@ footer_right: 2099.12.31
 | `- [ ] item` / `- [x] item` | Two-column checklist grid |
 | `- item` / `1. item` | Bullet / numbered list |
 | ```` ```metrics ```` | 2–3 column KPI / risk metric row (`label \| value \| caption`) |
-| ```` ```diagram <variant> ```` | Native vector diagram (`steps`, `boundary`, `pipeline`, `layers`, `cycle`) |
+| ```` ```diagram <variant> ```` | Native vector diagram (`steps`, `boundary`, `pipeline`, `layers`, `cycle`; extended: `timeline`, `gantt`, `quadrant`, `compare`, `tree`, `funnel`, `pyramid`, `venn` — see §5) |
 | ```` ```columns 2 ```` / ```` ```columns 3 ```` | 2-column or 3-column layout separated by `\|\|\|` (mix prose, lists, callouts, images, or diagrams) |
 | ```` ```grid 2x2 ```` | 4-split boxed 2×2 card grid separated by `\|\|\|` |
 | `![caption](path/to/image.png)` | Embedded PNG/JPG image (ideal for `diagram-design` Quadrant/Radar/Gantt/Treemap exports) |
 | `<!-- dds {"semantic": ["Decision"]} -->` | Auto-promotes following paragraph (`Decision` → decision badge, `Assumption`/`Claim` → hypothesis, `Policy`/`Constraint`/`Risk`/`Rationale` → callout) |
+
+## 5. Extended native diagrams
+
+Same block form as the base five: ```` ```diagram <variant> ````, optional `eyebrow:` / `title:` / `caption:` lines, then `- a | b | c` items. A trailing ` *` marks a focal accent (at most 2 per diagram). Every limit below is checked before rendering; an over-limit block stops the render with a path such as `diagram(gantt).tasks[0]: span 2-4 must satisfy ...`. Limits are A4 (`--layout document`) / 16:9 (`--layout slide`).
+
+| Variant | Syntax | Count limits (A4 / 16:9) |
+|---|---|---|
+| `timeline` | `- 날짜 \| 제목 \| 설명(선택) *` | 3–6 / 3–5 milestones |
+| `gantt` | `columns: 1주 \| 2주 \| …` then `- 작업 \| 2-4` (1-based inclusive column range, or one column `3`) | 2–12 / 2–10 columns, 2–8 / 2–5 tasks |
+| `quadrant` | `x: 낮음 \| 높음`, `y: 낮음 \| 높음`, optional `quadrants: 좌상 \| 우상 \| 좌하 \| 우하`, then `- 항목 \| tl` (`tl`/`tr`/`bl`/`br`) | 4 / 2 items per quadrant |
+| `compare` | `criteria: 비용 \| 속도 \| …` then `- 대안 \| 값 \| 값 \| …` (one value per criterion) | 2–4 options, 2–6 / 2–4 criteria |
+| `tree` | Nested `- 제목 \| 설명(선택)` lines, indented by 2 spaces per level; exactly one unindented root | 3 levels; 2–5 / 2–4 children under the root, up to 3 / 2 under each child; on 16:9 third-level nodes take a title only |
+| `funnel` | `- 단계` / `- 단계 \| 설명` / `- 단계 \| 값 \| 설명` (top = widest) | 3–6 / 3–4 levels |
+| `pyramid` | Same as funnel; first line is the top (narrowest) level | 3–5 / 3–4 levels |
+| `venn` | `- 집합 \| 설명(선택)` per set, optional `center: 교집합 라벨` | 2–3 sets |
+
+Text limits (characters, A4 / 16:9): timeline date 20/16, title 28/24, body 80/56 · gantt column label 8/6, task label 28/20 · quadrant item 24/16, x-axis label 16/14, y-axis label 10/8, quadrant name 20/14 · compare option 24/20, criterion 16/14, value 48/28 · tree title 24/16, body 40/24 · funnel/pyramid title 12/10, value 8/8, body 72/40 · venn set 10/8, body 72/48, center 10/8. The 16:9 limits keep a diagram, its headline and a one-line lead on one slide. Besides the character limits, text that still does not fit its shape after wrapping (a gantt column label over 2 lines, a funnel/pyramid band over 2 title lines, a venn label outside its circle or overlap) stops the render with the same kind of path.
+
+Layout notes: funnel/pyramid descriptions sit in a right-hand column with leader lines; venn descriptions form a legend below the circles on A4 and a right-hand column on 16:9. On slides, a diagram that is shorter than the slide grows (gantt/compare rows, funnel/pyramid bands, quadrant cells, venn radius) and the rest of the space centers it. Write content to the 16:9 limits when the same file is rendered in both layouts. Example: `examples/sample-diagrams-extended.md`.

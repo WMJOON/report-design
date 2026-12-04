@@ -5,7 +5,7 @@ Native ReportLab vector diagrams styled after [cathrynlavery/diagram-design](htt
 ## Editorial rules
 
 1. **Deletion over decoration**: Include only nodes that carry distinct meaning. If a 3-column Markdown table communicates the same information, use a table instead.
-2. **1–2 focal accents max**: Mark focal nodes with trailing ` *` on at most **2** nodes/zones/stages/layers per diagram. `diagram_components.py` rejects diagrams exceeding 2 accents.
+2. **1–2 focal accents max**: Mark focal nodes with trailing ` *` on at most **2** nodes/zones/stages/layers/items per diagram. `diagram_components.py` rejects diagrams exceeding 2 accents.
 3. **Zero slop**: No shadows, no gradients, no rainbow palettes. Neutral `diagramPaper` (`#F5F5F5`), `diagramPaper2` (`#ECECEC`), `diagramInk` (`#2D3142`), and `diagramMuted` (`#4F5D75`) from the active `.ttl` skin carry structure; `diagramAccent` (`#BF4520`) marks only the focal point.
 
 ## Variant selection
@@ -17,6 +17,14 @@ Native ReportLab vector diagrams styled after [cathrynlavery/diagram-design](htt
 | Compact multi-stage pipeline with per-stage I/O slots | ```` ```diagram pipeline ```` | 3–6 stages / 3–5 stages |
 | Vertical architectural tiers with optional peer items and flow direction | ```` ```diagram layers ```` | 2–5 layers / 2–4 layers |
 | Closed recurring feedback loop or flywheel | ```` ```diagram cycle ```` | 3 or 4 nodes |
+| Dated milestones on one axis | ```` ```diagram timeline ```` | 3–6 / 3–5 milestones |
+| Task bars over column ticks (weeks, months) | ```` ```diagram gantt ```` | 2–12 / 2–10 columns, 2–8 / 2–5 tasks |
+| Two-axis 2×2 positioning | ```` ```diagram quadrant ```` | 4 / 2 items per quadrant |
+| Alternatives side by side against shared criteria | ```` ```diagram compare ```` | 2–4 options, 2–6 / 2–4 criteria |
+| Hierarchy or org chart | ```` ```diagram tree ```` | 3 levels; 2–5 / 2–4 children, 3 / 2 grandchildren each |
+| Narrowing conversion stages | ```` ```diagram funnel ```` | 3–6 / 3–4 levels |
+| Foundation-to-apex levels | ```` ```diagram pyramid ```` | 3–5 / 3–4 levels |
+| Overlap of 2–3 domains | ```` ```diagram venn ```` | 2–3 sets |
 
 ## Variant syntax
 
@@ -98,6 +106,107 @@ center: 지속 자산화
 - 04 | 인정 | 공유 기여를 조직 성과로 연결
 ```
 ````
+
+### 6. `timeline`
+
+Milestones on one horizontal axis with an arrow: date above the dot, title and optional body below (`- Date | Title | Body`).
+
+````markdown
+```diagram timeline
+eyebrow: MILESTONES · 가상 출시 일정
+- 2099 Q1 | 문제 정의 | 사용자 인터뷰로 범위 확정
+- 2099 Q2 | 시제품 | 핵심 흐름 2개 내부 시험
+- 2099 Q3 | 공개 베타 | 가상 고객 30곳 배포 *
+- 2099 Q4 | 정식 출시 | 요금제와 지원 체계 공개
+```
+````
+
+### 7. `gantt`
+
+`columns:` declares the tick labels; each task is `- Label | start-end` (1-based, inclusive) or `- Label | n` for one column. Spans outside the column count are rejected.
+
+````markdown
+```diagram gantt
+eyebrow: SCHEDULE · 가상 6주 계획
+columns: 1주 | 2주 | 3주 | 4주 | 5주 | 6주
+- 요구사항 정리 | 1-2
+- 핵심 기능 개발 | 3-5 *
+- 공개 준비 | 6
+```
+````
+
+### 8. `quadrant`
+
+`x:` and `y:` take `low | high` labels (y high is at the top), optional `quadrants:` names in `top-left | top-right | bottom-left | bottom-right` order, and items `- Label | tl|tr|bl|br`.
+
+````markdown
+```diagram quadrant
+eyebrow: PRIORITY MAP · 가상 과제
+x: 노력 낮음 | 노력 높음
+y: 영향 낮음 | 영향 높음
+quadrants: 바로 실행 | 계획 수립 | 틈새 처리 | 보류
+- 검색 속도 개선 | tl *
+- 결제 흐름 재설계 | tr
+- 도움말 보강 | bl
+```
+````
+
+### 9. `compare`
+
+`criteria:` names the rows; each option line is `- Title | value | value | …` with exactly one value per criterion. Row heights align across cards.
+
+````markdown
+```diagram compare
+eyebrow: OPTIONS · 가상 저장소 구성안
+criteria: 초기 비용 | 운영 부담 | 확장성
+- A안 · 단일 서버 | 낮음 | 수동 백업 | 제한적
+- B안 · 관리형 | 중간 | 자동 백업 | 높음 *
+```
+````
+
+### 10. `tree`
+
+Nested `- Title | Body` lines, two spaces of indent per level, exactly one unindented root, at most 3 levels. Third-level nodes render as indented muted cards under their parent; on 16:9 they take a title only.
+
+````markdown
+```diagram tree
+eyebrow: ORG CHART · 가상 조직
+- 가상 사업부 | 방향과 예산
+  - 제품팀 | 기획과 디자인
+    - 기획 파트
+  - 개발팀 | 서비스 구현 *
+    - 서버 파트
+```
+````
+
+### 11. `funnel` / 12. `pyramid`
+
+Stacked trapezoid bands, top line first: `- Title`, `- Title | Body`, or `- Title | Value | Body`. Bodies sit in a right-hand column with leader lines. Funnel narrows downward; pyramid widens downward.
+
+````markdown
+```diagram funnel
+eyebrow: CONVERSION · 가상 가입 퍼널
+- 방문 | 10,000 | 광고와 검색 유입
+- 가입 | 900 | 무료 체험 계정 생성 *
+- 결제 | 210 | 유료 전환
+```
+````
+
+### 13. `venn`
+
+Two or three translucent circles; `- Title | Body` per set and an optional short `center:` label for the shared overlap. Bodies form a legend (below on A4, right-hand column on 16:9).
+
+````markdown
+```diagram venn
+eyebrow: OVERLAP · 가상 역할 정의
+center: 제품 리더
+- 사용자 이해 | 인터뷰로 문제를 찾음
+- 기술 이해 | 구현 비용을 판단 *
+- 사업 이해 | 우선순위를 판단
+```
+````
+
+Character limits for variants 6–13 and the shape-fit checks are listed in [markdown-guide.md §5](markdown-guide.md).
 
 ## 16:9 Slide Mode (`--layout slide`)
 

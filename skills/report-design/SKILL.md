@@ -1,6 +1,6 @@
 ---
 name: report-design
-description: Transform Markdown (.md) files — including DDS-rendered Markdown with semantic annotations or Obsidian notes — into polished Korean A4 editorial documents and 16:9 presentation slides (with 1920x1080 PNG export) using orthogonal Turtle (.ttl) layout and theme files plus native diagram-design style vector diagrams (steps, boundary, pipeline, layers, cycle). Use when converting a Markdown document into a structured A4 report/coursebook with hierarchical headings or a 16:9 slide deck with per-slide headlines and vector diagrams, or customizing color/font themes in TTL.
+description: Transform Markdown (.md) files — including DDS-rendered Markdown with semantic annotations or Obsidian notes — into polished Korean A4 editorial documents and 16:9 presentation slides (with 1920x1080 PNG export) using orthogonal Turtle (.ttl) layout and theme files plus native diagram-design style vector diagrams (steps, boundary, pipeline, layers, cycle, timeline, gantt, quadrant, compare, tree, funnel, pyramid, venn). Use when converting a Markdown document into a structured A4 report/coursebook with hierarchical headings or a 16:9 slide deck with per-slide headlines and vector diagrams, or customizing color/font themes in TTL.
 ---
 
 # Report Design (`report-design`)
@@ -23,6 +23,7 @@ Take a Markdown (`.md`) file as the source of truth — whether a plain Obsidian
    - **Document mode (`--layout document`)**: Maintain strict heading hierarchy (`#` once or frontmatter `title`, then `##` → `###` → `####`). `#####`/`######` render as H4. In table cells, `<br>` (also `<br/>`, `<br />`) breaks the line.
    - **Slide mode (`--layout slide`)**: Separate slides with `---`. Give **every slide** one crisp `#` or `##` headline (optionally `EYEBROW :: 슬라이드 헤드라인`), use `###` only for secondary subheads, and keep **one diagram per slide**.
    - Insert concise ```` ```diagram <variant> ```` (`steps`, `boundary`, `pipeline`, `layers`, `cycle`) and ```` ```metrics ```` blocks only where visual topology beats prose. Reserve focal accent (`*`) for **at most 1–2 nodes per diagram**. See [references/markdown-guide.md](references/markdown-guide.md) and [references/diagram-grammar.md](references/diagram-grammar.md).
+   - Extended native variants (same block form, A4 and 16:9): `timeline` (milestones), `gantt` (task bars over column ticks), `quadrant` (2×2 with axis labels), `compare` (2–4 options × criteria cards), `tree` (org chart, 3 levels), `funnel`, `pyramid`, `venn` (2–3 sets). Syntax and limits: [references/markdown-guide.md §5](references/markdown-guide.md); over-limit items or overflowing text stop the render with the offending path.
 3. **Render with `scripts/render_md.py`**:
    - **Python environment**: if `.venv/bin/python` exists in this skill folder, run the script with it (`.venv/bin/python scripts/render_md.py ...`). Otherwise use the `uv run --with ...` form below. To create the venv once: `bash scripts/setup_venv.sh` (Python 3.10+, installs `requirements.txt`; `--force` rebuilds).
    ```bash
@@ -46,6 +47,7 @@ Take a Markdown (`.md`) file as the source of truth — whether a plain Obsidian
    **Table column alignment** (off by default; `--table-align section` turns it on) similar tables inside one `#`/`##` section share column widths computed from all their rows. Tables are similar when they have the same column count and either the same header labels (ignoring parenthesized codes, spaces, case) or a similar content-length profile (each column's natural width share within 12% of the table width).
    **Table grid** (off by default; `--table-grid 12` turns it on, valid 2..24): after sizing, every table's column lines snap to an N-cell grid across the text width, so tables with different column counts still share vertical lines. Each column keeps at least one cell; tables with more than 12 columns are not snapped.
    **Page breaks**: a line `<!-- pagebreak -->` starts a new page (for example before each chapter).
+   **Images**: `![caption](figure.png)` embeds a raster image scaled to fit. `![caption](figure.svg)` embeds the SVG as vector (read with svglib, same fit box). SVG text takes the theme font: any font name in the SVG (Inter, Pretendard, sans-serif, ...) becomes `DS-Regular`, or `DS-Bold`/`DS-Semibold` when the name or weight asks for bold, so Korean text renders.
    `--layout` and `--theme` accept shorthand names (`document`/`landscape`/`slide`, `editorial`/`corporate`) or explicit `.ttl` paths. Pass `--font-dir /path/to/fonts` when `NotoSansKR-{Regular,SemiBold,Bold}.ttf` are outside `~/Library/Fonts`. Pass `--expect-pages N` to enforce exact page/slide count.
 4. **Visual verification (required)**: Convert to PNG (`--export-png-dir` or `pdftoppm -png -r 160`) and inspect every page. Confirm Korean glyphs, Document heading hierarchy or Slide headline prominence, color contrast, table widths, uniform diagram card heights, crisp arrows, and zero clipping.
 
@@ -59,10 +61,10 @@ When the input `.md` was rendered by `document-design-system` (`scripts/render.p
 ## References & Examples
 
 Load only the reference needed for the current task:
-- [assets/ontology/data-visualization.ttl](assets/ontology/data-visualization.ttl) — RDF/OWL catalog mapping 15 `diagram-design` types (`native` vs `diagram-design` template references)
+- [assets/ontology/data-visualization.ttl](assets/ontology/data-visualization.ttl) — RDF/OWL catalog mapping 18 visualization types (13 `native`, 5 `diagram-design` template references)
 - [references/markdown-guide.md](references/markdown-guide.md) — Markdown syntax, `columns 2|3`, `grid 2x2`, image embedding, and `{layout, theme}.ttl` rules
-- [references/diagram-grammar.md](references/diagram-grammar.md) — exact DSL syntax for `steps`, `boundary`, `pipeline`, `layers`, `cycle`
-- [references/diagram-catalog.md](references/diagram-catalog.md) — `diagram-design` selection matrix and 12 copy-paste recipes
+- [references/diagram-grammar.md](references/diagram-grammar.md) — exact DSL syntax for `steps`, `boundary`, `pipeline`, `layers`, `cycle`, `timeline`, `gantt`, `quadrant`, `compare`, `tree`, `funnel`, `pyramid`, `venn`
+- [references/diagram-catalog.md](references/diagram-catalog.md) — `diagram-design` selection matrix and 20 copy-paste recipes
 - [references/slide-patterns.md](references/slide-patterns.md) — 16:9 slide deck composition archetypes (`--layout slide`)
 - [references/theme-customization.md](references/theme-customization.md) — custom `.ttl` color/font theme presets and WCAG rules
 - [references/dds-integration.md](references/dds-integration.md) — DDS `<!-- dds {...} -->` semantic promotion & Obsidian syntax mapping

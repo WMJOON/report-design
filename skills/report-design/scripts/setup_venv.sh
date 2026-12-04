@@ -56,7 +56,7 @@ else
 fi
 
 echo "[3] 점검"
-"$VENV/bin/python" -c "import reportlab, pypdf, rdflib; print('    reportlab', reportlab.Version, '/ pypdf', pypdf.__version__, '/ rdflib', rdflib.__version__)"
+"$VENV/bin/python" -c "import reportlab, pypdf, rdflib, svglib; print('    reportlab', reportlab.Version, '/ pypdf', pypdf.__version__, '/ rdflib', rdflib.__version__, '/ svglib ok')"
 command -v pdftoppm >/dev/null 2>&1 \
   && echo "    pdftoppm 있음 (PNG 출력 가능)" \
   || echo "    pdftoppm 없음: PNG 출력(--export-png-dir)을 쓰려면 poppler 설치 (macOS: brew install poppler)"

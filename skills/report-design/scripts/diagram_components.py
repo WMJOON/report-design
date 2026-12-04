@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Vector editorial diagram components styled after cathrynlavery/diagram-design."""
+import math
+import re
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT
+from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import Flowable, Paragraph
 
@@ -132,6 +134,10 @@ def validate_diagram(data, layout_name, path):
     _require_str(data, "eyebrow", limits["eyebrow"], path, required=True)
     _require_str(data, "title", limits["title"], path, required=False)
     _require_str(data, "caption", limits["caption"], path, required=False)
+
+    if variant in EXTENDED_DIAGRAM_VARIANTS:
+        _validate_extended(data, limits, path)
+        return
 
     variant_fields = {
         "steps": ({"nodes"}, {"foundation", "connect"}),
@@ -401,6 +407,414 @@ def _draw_stack(canvas, measured, x, top_y, gap):
     return cursor
 
 
+# ══ Extended native variants ═════════════════════════════════════════════════
+# timeline, gantt, quadrant, compare, tree, funnel, pyramid, venn.
+# Same contract as the five base variants: validated dict → DiagramFlowable,
+# 8-key theme palette only, accent budget of 2, A4 and 16:9 limits.
+
+EXTENDED_DIAGRAM_VARIANTS = {"timeline", "gantt", "quadrant", "compare", "tree", "funnel", "pyramid", "venn"}
+DIAGRAM_VARIANTS = DIAGRAM_VARIANTS | EXTENDED_DIAGRAM_VARIANTS
+
+DIAGRAM_LIMITS["document"].update({
+    "milestones_min": 3, "milestones_max": 6, "tl_date": 20, "tl_title": 28, "tl_body": 80,
+    "gantt_cols_min": 2, "gantt_cols_max": 12, "gantt_col": 8, "tasks_min": 2, "tasks_max": 8, "gantt_label": 28,
+    "quad_items_max": 4, "quad_item": 24, "quad_axis": 16, "quad_ylabel": 10, "quad_title": 20,
+    "options_min": 2, "options_max": 4, "criteria_min": 2, "criteria_max": 6,
+    "cmp_title": 24, "cmp_criterion": 16, "cmp_value": 48,
+    "tree_l1_min": 2, "tree_l1_max": 5, "tree_l2_max": 3, "tree_title": 24, "tree_body": 40,
+    "tree_l2_body": True,
+    "bands_min": 3, "funnel_max": 6, "pyramid_max": 5, "band_title": 12, "band_value": 8, "band_body": 72,
+    "venn_title": 10, "venn_body": 72, "venn_center": 10,
+})
+DIAGRAM_LIMITS["presentation"].update({
+    "milestones_min": 3, "milestones_max": 5, "tl_date": 16, "tl_title": 24, "tl_body": 56,
+    "gantt_cols_min": 2, "gantt_cols_max": 10, "gantt_col": 6, "tasks_min": 2, "tasks_max": 5, "gantt_label": 20,
+    "quad_items_max": 2, "quad_item": 16, "quad_axis": 14, "quad_ylabel": 8, "quad_title": 14,
+    "options_min": 2, "options_max": 4, "criteria_min": 2, "criteria_max": 4,
+    "cmp_title": 20, "cmp_criterion": 14, "cmp_value": 28,
+    "tree_l1_min": 2, "tree_l1_max": 4, "tree_l2_max": 2, "tree_title": 16, "tree_body": 24,
+    "tree_l2_body": False,
+    "bands_min": 3, "funnel_max": 4, "pyramid_max": 4, "band_title": 10, "band_value": 8, "band_body": 40,
+    "venn_title": 8, "venn_body": 48, "venn_center": 8,
+})
+
+_EXT_KV = {
+    "gantt": {"columns"},
+    "quadrant": {"x", "y", "quadrants"},
+    "compare": {"criteria"},
+    "venn": {"center", "center_label"},
+}
+
+
+def _split_bar(value):
+    return [p.strip() for p in value.split("|")]
+
+
+def _ext_accent(text):
+    s = text.strip()
+    if s.endswith(" *") or s == "*":
+        return s[:-1].strip(), True
+    return s, False
+
+
+def parse_extended_diagram(variant, body_text):
+    """Parse the Markdown DSL of an extended variant (key: value lines + '- a | b' items)."""
+    path = f"diagram({variant})"
+    data = {"type": "diagram", "variant": variant}
+    keys = {"eyebrow", "title", "caption"} | _EXT_KV.get(variant, set())
+    items = []
+    for raw in body_text.splitlines():
+        if not raw.strip() or raw.strip().startswith("#"):
+            continue
+        m = re.match(r"^([a-z_]+)\s*:\s*(.+)$", raw.strip())
+        if m and m.group(1) in keys and not raw[:1].isspace():
+            k, v = m.group(1), m.group(2).strip()
+            if k in {"columns", "criteria", "quadrants"}:
+                data[k] = _split_bar(v)
+            elif k in {"x", "y"}:
+                parts = _split_bar(v)
+                if len(parts) != 2 or not all(parts):
+                    raise ValueError(f"{path}.{k}: expected '낮은 쪽 라벨 | 높은 쪽 라벨'")
+                data[f"{k}_axis"] = {"low": parts[0], "high": parts[1]}
+            elif k in {"center", "center_label"}:
+                data["center_label"] = v
+            else:
+                data[k] = v
+            continue
+        expanded = raw.rstrip().replace("\t", "  ")
+        indent = len(expanded) - len(expanded.lstrip(" "))
+        s = re.sub(r"^\s*[-*]\s+", "", expanded).strip()
+        s, acc = _ext_accent(s)
+        items.append((indent, _split_bar(s), acc))
+
+    def base(acc):
+        return {"accent": True} if acc else {}
+
+    if variant == "timeline":
+        ms = []
+        for _, parts, acc in items:
+            node = base(acc)
+            if len(parts) >= 2:
+                node["date"], node["title"] = parts[0], parts[1]
+                if len(parts) >= 3 and parts[2]:
+                    node["body"] = parts[2]
+            else:
+                node["title"] = parts[0]
+            ms.append(node)
+        data["milestones"] = ms
+    elif variant == "gantt":
+        tasks = []
+        for idx, (_, parts, acc) in enumerate(items):
+            node = base(acc)
+            node["label"] = parts[0]
+            span = parts[1] if len(parts) > 1 else ""
+            sm = re.match(r"^(\d+)\s*(?:[-–~]\s*(\d+))?$", span)
+            if not sm:
+                raise ValueError(f"{path}.tasks[{idx}].span: expected column range like '2-4' or '3', got '{span}'")
+            node["start"] = int(sm.group(1))
+            node["end"] = int(sm.group(2) or sm.group(1))
+            tasks.append(node)
+        data["tasks"] = tasks
+    elif variant == "quadrant":
+        q_items = []
+        for _, parts, acc in items:
+            node = base(acc)
+            node["label"] = parts[0]
+            if len(parts) > 1:
+                node["pos"] = parts[1].lower()
+            q_items.append(node)
+        data["items"] = q_items
+    elif variant == "compare":
+        opts = []
+        for _, parts, acc in items:
+            node = base(acc)
+            node["title"] = parts[0]
+            node["values"] = parts[1:]
+            opts.append(node)
+        data["options"] = opts
+    elif variant == "tree":
+        root = None
+        stack = []
+        for idx, (indent, parts, acc) in enumerate(items):
+            ipath = f"{path}.line[{idx + 1}]"
+            if indent % 2:
+                raise ValueError(f"{ipath}: indent must be a multiple of 2 spaces")
+            level = indent // 2
+            node = base(acc)
+            node["title"] = parts[0]
+            if len(parts) > 1 and parts[1]:
+                node["body"] = parts[1]
+            if level == 0:
+                if root is not None:
+                    raise ValueError(f"{ipath}: tree requires exactly one root (unindented) line")
+                root = node
+                stack = [node]
+                continue
+            if root is None:
+                raise ValueError(f"{ipath}: first tree line must be the unindented root")
+            if level > 2:
+                raise ValueError(f"{ipath}: tree supports at most 3 levels (indent 0, 2, 4 spaces)")
+            if level > len(stack):
+                raise ValueError(f"{ipath}: indent jumps more than one level")
+            parent = stack[level - 1]
+            parent.setdefault("children", []).append(node)
+            stack = stack[:level] + [node]
+        if root is not None:
+            data["root"] = root
+    elif variant in {"funnel", "pyramid"}:
+        levels = []
+        for _, parts, acc in items:
+            node = base(acc)
+            node["title"] = parts[0]
+            if len(parts) == 2 and parts[1]:
+                node["body"] = parts[1]
+            elif len(parts) >= 3:
+                if parts[1]:
+                    node["value"] = parts[1]
+                if parts[2]:
+                    node["body"] = parts[2]
+            levels.append(node)
+        data["levels"] = levels
+    elif variant == "venn":
+        sets = []
+        for _, parts, acc in items:
+            node = base(acc)
+            node["title"] = parts[0]
+            if len(parts) > 1 and parts[1]:
+                node["body"] = parts[1]
+            sets.append(node)
+        data["sets"] = sets
+    return data
+
+
+def _ext_objects(seq, path, allowed, required):
+    for idx, obj in enumerate(seq):
+        opath = f"{path}[{idx}]"
+        if not isinstance(obj, dict):
+            raise ValueError(f"{opath}: must be an object")
+        bad = set(obj) - allowed
+        if bad:
+            raise ValueError(f"{opath}: unsupported fields: {', '.join(sorted(bad))}")
+        for key in required:
+            if key not in obj:
+                raise ValueError(f"{opath}: missing required field '{key}'")
+
+
+def _ext_count(seq, lo, hi, path, noun):
+    if not isinstance(seq, list) or not lo <= len(seq) <= hi:
+        n = len(seq) if isinstance(seq, list) else "?"
+        raise ValueError(f"{path}: requires {lo} to {hi} {noun} (found {n})")
+
+
+def _ext_strlist(seq, limit, path):
+    for idx, val in enumerate(seq):
+        if not isinstance(val, str) or not val.strip() or len(val) > limit:
+            raise ValueError(f"{path}[{idx}]: must be 1 to {limit} characters")
+
+
+def _validate_extended(data, limits, path):
+    variant = data["variant"]
+    variant_fields = {
+        "timeline": ({"milestones"}, set()),
+        "gantt": ({"columns", "tasks"}, set()),
+        "quadrant": ({"x_axis", "y_axis", "items"}, {"quadrants"}),
+        "compare": ({"criteria", "options"}, set()),
+        "tree": ({"root"}, set()),
+        "funnel": ({"levels"}, set()),
+        "pyramid": ({"levels"}, set()),
+        "venn": ({"sets"}, {"center_label"}),
+    }
+    req_v, opt_v = variant_fields[variant]
+    allowed = {"type", "width", "variant", "eyebrow", "title", "level", "caption"} | req_v | opt_v
+    unknown = set(data) - allowed
+    if unknown:
+        raise ValueError(f"{path}: unsupported fields for diagram/{variant}: {', '.join(sorted(unknown))}")
+    missing = req_v - set(data)
+    if missing:
+        raise ValueError(f"{path}: missing required fields for diagram/{variant}: {', '.join(sorted(missing))}")
+    L = limits
+
+    if variant == "timeline":
+        ms = data["milestones"]
+        _ext_count(ms, L["milestones_min"], L["milestones_max"], f"{path}.milestones", "milestones")
+        _ext_objects(ms, f"{path}.milestones", {"date", "title", "body", "accent"}, ("date", "title"))
+        _check_accent_budget(ms, f"{path}.milestones")
+        for idx, node in enumerate(ms):
+            npath = f"{path}.milestones[{idx}]"
+            _require_str(node, "date", L["tl_date"], npath)
+            _require_str(node, "title", L["tl_title"], npath)
+            _require_str(node, "body", L["tl_body"], npath, required=False)
+
+    elif variant == "gantt":
+        cols = data["columns"]
+        _ext_count(cols, L["gantt_cols_min"], L["gantt_cols_max"], f"{path}.columns", "columns")
+        _ext_strlist(cols, L["gantt_col"], f"{path}.columns")
+        tasks = data["tasks"]
+        _ext_count(tasks, L["tasks_min"], L["tasks_max"], f"{path}.tasks", "tasks")
+        _ext_objects(tasks, f"{path}.tasks", {"label", "start", "end", "accent"}, ("label", "start", "end"))
+        _check_accent_budget(tasks, f"{path}.tasks")
+        for idx, t in enumerate(tasks):
+            tpath = f"{path}.tasks[{idx}]"
+            _require_str(t, "label", L["gantt_label"], tpath)
+            s, e = t["start"], t["end"]
+            if not all(isinstance(v, int) and not isinstance(v, bool) for v in (s, e)) or not 1 <= s <= e <= len(cols):
+                raise ValueError(f"{tpath}: span {s}-{e} must satisfy 1 <= start <= end <= {len(cols)} (column count)")
+
+    elif variant == "quadrant":
+        for key in ("x_axis", "y_axis"):
+            ax = data[key]
+            if not isinstance(ax, dict) or set(ax) != {"low", "high"}:
+                raise ValueError(f"{path}.{key}: requires 'low' and 'high' labels")
+            lim = L["quad_ylabel"] if key == "y_axis" else L["quad_axis"]
+            _require_str(ax, "low", lim, f"{path}.{key}")
+            _require_str(ax, "high", lim, f"{path}.{key}")
+        if "quadrants" in data:
+            q = data["quadrants"]
+            if not isinstance(q, list) or len(q) != 4:
+                raise ValueError(f"{path}.quadrants: requires exactly 4 labels (좌상 | 우상 | 좌하 | 우하)")
+            _ext_strlist(q, L["quad_title"], f"{path}.quadrants")
+        items = data["items"]
+        _ext_count(items, 1, 4 * L["quad_items_max"], f"{path}.items", "items")
+        _ext_objects(items, f"{path}.items", {"label", "pos", "accent"}, ("label", "pos"))
+        _check_accent_budget(items, f"{path}.items")
+        per = {}
+        for idx, it in enumerate(items):
+            ipath = f"{path}.items[{idx}]"
+            _require_str(it, "label", L["quad_item"], ipath)
+            if it["pos"] not in {"tl", "tr", "bl", "br"}:
+                raise ValueError(f"{ipath}.pos: must be one of tl, tr, bl, br")
+            per[it["pos"]] = per.get(it["pos"], 0) + 1
+            if per[it["pos"]] > L["quad_items_max"]:
+                raise ValueError(f"{path}.items: at most {L['quad_items_max']} items per quadrant ({it['pos']})")
+
+    elif variant == "compare":
+        crit = data["criteria"]
+        _ext_count(crit, L["criteria_min"], L["criteria_max"], f"{path}.criteria", "criteria")
+        _ext_strlist(crit, L["cmp_criterion"], f"{path}.criteria")
+        opts = data["options"]
+        _ext_count(opts, L["options_min"], L["options_max"], f"{path}.options", "options")
+        _ext_objects(opts, f"{path}.options", {"title", "values", "accent"}, ("title", "values"))
+        _check_accent_budget(opts, f"{path}.options")
+        for idx, o in enumerate(opts):
+            opath = f"{path}.options[{idx}]"
+            _require_str(o, "title", L["cmp_title"], opath)
+            if not isinstance(o["values"], list) or len(o["values"]) != len(crit):
+                n = len(o["values"]) if isinstance(o["values"], list) else "?"
+                raise ValueError(f"{opath}.values: needs {len(crit)} values (one per criterion), found {n}")
+            _ext_strlist(o["values"], L["cmp_value"], f"{opath}.values")
+
+    elif variant == "tree":
+        root = data["root"]
+        all_nodes = []
+
+        def walk(node, npath, depth):
+            if not isinstance(node, dict):
+                raise ValueError(f"{npath}: must be an object")
+            bad = set(node) - {"title", "body", "accent", "children"}
+            if bad:
+                raise ValueError(f"{npath}: unsupported fields: {', '.join(sorted(bad))}")
+            _require_str(node, "title", L["tree_title"], npath)
+            _require_str(node, "body", L["tree_body"], npath, required=False)
+            if depth == 2 and "body" in node and not L["tree_l2_body"]:
+                raise ValueError(f"{npath}.body: third-level nodes take a title only on 16:9 slides (height budget)")
+            all_nodes.append(node)
+            kids = node.get("children", [])
+            if kids and depth >= 2:
+                raise ValueError(f"{npath}.children: tree supports at most 3 levels")
+            if depth == 0:
+                _ext_count(kids, L["tree_l1_min"], L["tree_l1_max"], f"{npath}.children", "second-level nodes")
+            elif depth == 1 and kids:
+                _ext_count(kids, 1, L["tree_l2_max"], f"{npath}.children", "third-level nodes")
+            for c_idx, child in enumerate(kids):
+                walk(child, f"{npath}.children[{c_idx}]", depth + 1)
+
+        walk(root, f"{path}.root", 0)
+        _check_accent_budget(all_nodes, f"{path}.nodes")
+
+    elif variant in {"funnel", "pyramid"}:
+        levels = data["levels"]
+        hi = L["funnel_max"] if variant == "funnel" else L["pyramid_max"]
+        _ext_count(levels, L["bands_min"], hi, f"{path}.levels", "levels")
+        _ext_objects(levels, f"{path}.levels", {"title", "value", "body", "accent"}, ("title",))
+        _check_accent_budget(levels, f"{path}.levels")
+        for idx, lv in enumerate(levels):
+            lpath = f"{path}.levels[{idx}]"
+            _require_str(lv, "title", L["band_title"], lpath)
+            _require_str(lv, "value", L["band_value"], lpath, required=False)
+            _require_str(lv, "body", L["band_body"], lpath, required=False)
+
+    elif variant == "venn":
+        sets = data["sets"]
+        _ext_count(sets, 2, 3, f"{path}.sets", "sets")
+        _ext_objects(sets, f"{path}.sets", {"title", "body", "accent"}, ("title",))
+        _check_accent_budget(sets, f"{path}.sets")
+        for idx, st in enumerate(sets):
+            spath = f"{path}.sets[{idx}]"
+            _require_str(st, "title", L["venn_title"], spath)
+            _require_str(st, "body", L["venn_body"], spath, required=False)
+        _require_str(data, "center_label", L["venn_center"], path, required=False)
+
+
+def _ext_styles(dp, presentation):
+    scale = 1.35 if presentation else 1.0
+
+    def ps(name, font, size, leading, color, align=TA_LEFT):
+        return ParagraphStyle(
+            name, fontName=font, fontSize=size * scale, leading=leading * scale,
+            textColor=_hex(color), wordWrap="CJK", alignment=align, spaceBefore=0, spaceAfter=0,
+        )
+
+    return {
+        "date": ps("dx_date", "DS-Semibold", 7.0, 9.4, dp["soft"]),
+        "date_acc": ps("dx_date_acc", "DS-Semibold", 7.0, 9.4, dp["accent"]),
+        "title": ps("dx_title", "DS-Bold", 8.4, 11.2, dp["ink"]),
+        "title_acc": ps("dx_title_acc", "DS-Bold", 8.4, 11.2, dp["accent"]),
+        "title_sm": ps("dx_title_sm", "DS-Bold", 7.6, 10.2, dp["ink"]),
+        "title_sm_acc": ps("dx_title_sm_acc", "DS-Bold", 7.6, 10.2, dp["accent"]),
+        "body": ps("dx_body", "DS-Regular", 7.1, 10.0, dp["muted"]),
+        "body_sm": ps("dx_body_sm", "DS-Regular", 6.7, 9.2, dp["muted"]),
+        "c_title": ps("dx_ctitle", "DS-Bold", 8.2, 10.8, dp["ink"], TA_CENTER),
+        "c_title_acc": ps("dx_ctitle_acc", "DS-Bold", 8.2, 10.8, dp["accent"], TA_CENTER),
+        "c_value": ps("dx_cvalue", "DS-Semibold", 7.2, 9.6, dp["muted"], TA_CENTER),
+        "c_center": ps("dx_ccenter", "DS-Semibold", 7.2, 9.6, dp["ink"], TA_CENTER),
+        "chip": ps("dx_chip", "DS-Semibold", 7.0, 9.4, dp["ink"]),
+        "chip_acc": ps("dx_chip_acc", "DS-Semibold", 7.0, 9.4, dp["accent"]),
+        "axis": ps("dx_axis", "DS-Semibold", 6.7, 9.0, dp["soft"]),
+        "axis_r": ps("dx_axis_r", "DS-Semibold", 6.7, 9.0, dp["soft"], TA_RIGHT),
+        "col_head": ps("dx_colhead", "DS-Semibold", 6.5, 8.6, dp["soft"], TA_CENTER),
+        "crit": ps("dx_crit", "DS-Semibold", 7.0, 9.6, dp["soft"]),
+        "cell": ps("dx_cell", "DS-Regular", 7.2, 10.0, dp["ink"]),
+    }
+
+
+def _draw_polygon(canvas, pts, fill_hex, stroke_hex, stroke_width=0.75, fill_alpha=None):
+    canvas.saveState()
+    canvas.setFillColor(_hex(fill_hex))
+    canvas.setStrokeColor(_hex(stroke_hex))
+    canvas.setLineWidth(stroke_width)
+    if fill_alpha is not None:
+        canvas.setFillAlpha(fill_alpha)
+    path = canvas.beginPath()
+    path.moveTo(*pts[0])
+    for pt in pts[1:]:
+        path.lineTo(*pt)
+    path.close()
+    canvas.drawPath(path, stroke=1, fill=1)
+    canvas.restoreState()
+
+
+def _draw_line(canvas, x1, y1, x2, y2, color_hex, width=0.5):
+    canvas.saveState()
+    canvas.setStrokeColor(_hex(color_hex))
+    canvas.setLineWidth(width)
+    canvas.line(x1, y1, x2, y2)
+    canvas.restoreState()
+
+
+def _wrap_h(p, width):
+    return p.wrap(width, 10000)[1]
+
+
 class DiagramFlowable(Flowable):
     """Self-measuring vector editorial diagram flowable for ReportLab."""
 
@@ -439,6 +853,9 @@ class DiagramFlowable(Flowable):
             body_h, detail = self._measure_layers(inner_w)
         elif variant == "cycle":
             body_h, detail = self._measure_cycle(inner_w)
+        elif variant in EXTENDED_DIAGRAM_VARIANTS:
+            self.xs = _ext_styles(self.dp, self.presentation)
+            body_h, detail = getattr(self, f"_measure_{variant}")(inner_w)
         else:
             raise ValueError(f"Unsupported diagram variant: {variant}")
 
@@ -470,6 +887,9 @@ class DiagramFlowable(Flowable):
             elif variant == "cycle":
                 detail["card_h"] += extra * 0.42
                 detail["v_gap"] += extra * 0.16
+            elif variant in EXTENDED_DIAGRAM_VARIANTS:
+                detail, used = self._grow_extended(variant, detail, extra, inner_w)
+                body_shift = (extra - used) / 2.0
             body_h += extra
             box_h += extra
 
@@ -1077,6 +1497,577 @@ class DiagramFlowable(Flowable):
             cy = bot_y + ch + (vg - detail["center_h"]) / 2.0
             detail["center_p"].drawOn(canvas, cx, cy)
 
+    # ── Extended variants: shared helpers ───────────────────────────────────
+
+    @property
+    def _S(self):
+        return 1.35 if self.presentation else 1.0
+
+    def _card_colors(self, accent, tone="default"):
+        dp = self.dp
+        if accent:
+            return dp["accent_tint"], dp["accent"], 1.2
+        if tone == "muted":
+            return dp["paper_2"], dp["rule"], 0.75
+        return self.white, dp["ink"], 0.75
+
+    def _grow_extended(self, variant, detail, extra, inner_w):
+        """Absorb slide fill height. Returns (detail, used); the remainder centers the body."""
+        if variant == "gantt":
+            n = len(detail["rows"])
+            per = min(extra / n, detail["row_h"] * 0.5)
+            detail["row_h"] += per
+            return detail, per * n
+        if variant == "compare":
+            rows = detail["rows"]
+            per = min(extra / len(rows), 0.4 * min(r["h"] for r in rows))
+            for r in rows:
+                r["h"] += per
+            return detail, per * len(rows)
+        if variant in {"funnel", "pyramid"}:
+            n = len(detail["bands"])
+            per = min(extra / n, detail["band_h"] * 0.6)
+            detail["band_h"] += per
+            detail["total_h"] += per * n
+            return detail, per * n
+        if variant == "quadrant":
+            detail["cell_h"] += extra / 2.0
+            return detail, extra
+        if variant == "venn":
+            r_new = min(detail["r_max"], detail["r"] + extra / detail["hf"])
+            new_h, new_detail = self._measure_venn(inner_w, r=r_new)
+            return new_detail, max(0.0, new_h - detail["total_h"])
+        return detail, 0.0
+
+    # ── Variant 6: timeline ─────────────────────────────────────────────────
+
+    def _measure_timeline(self, inner_w):
+        S, xs = self._S, self.xs
+        ms = self.data["milestones"]
+        col_w = inner_w / len(ms)
+        pad = 5.0 * S
+        text_w = col_w - 2 * pad
+        cols, date_h, below_h = [], 0.0, 0.0
+        for m in ms:
+            acc = m.get("accent", False)
+            date_p = _para(m["date"], xs["date_acc"] if acc else xs["date"])
+            dh = _wrap_h(date_p, text_w)
+            parts = [_para(m["title"], xs["title_acc"] if acc else xs["title"])]
+            if m.get("body"):
+                parts.append(_para(m["body"], xs["body"]))
+            bm, bh = _wrap_stack(parts, text_w, 2.5)
+            date_h, below_h = max(date_h, dh), max(below_h, bh)
+            cols.append({"m": m, "date_p": date_p, "below": bm})
+        dot_r, gap = 3.4 * S, 6.0 * S
+        total = date_h + gap + 2 * dot_r + gap + below_h
+        return total, {"col_w": col_w, "pad": pad, "dot_r": dot_r, "gap": gap, "date_h": date_h, "cols": cols}
+
+    def _draw_timeline(self, canvas, x0, body_top, detail):
+        dp = self.dp
+        col_w, pad, r, gap = detail["col_w"], detail["pad"], detail["dot_r"], detail["gap"]
+        axis_y = body_top - detail["date_h"] - gap - r
+        first_x = x0 + pad + r
+        _draw_arrow(canvas, first_x, axis_y, x0 + col_w * len(detail["cols"]) - 2.0, axis_y, dp["muted"])
+        for idx, col in enumerate(detail["cols"]):
+            cx = x0 + idx * col_w
+            acc = col["m"].get("accent", False)
+            col["date_p"].drawOn(canvas, cx + pad, axis_y + r + gap)
+            canvas.saveState()
+            canvas.setLineWidth(1.2 if acc else 1.0)
+            canvas.setStrokeColor(_hex(dp["accent"] if acc else dp["ink"]))
+            canvas.setFillColor(_hex(dp["accent"] if acc else self.white))
+            canvas.circle(cx + pad + r, axis_y, r * (1.2 if acc else 1.0), stroke=1, fill=1)
+            canvas.restoreState()
+            _draw_stack(canvas, col["below"], cx + pad, axis_y - r - gap, 2.5)
+
+    # ── Variant 7: gantt ────────────────────────────────────────────────────
+
+    def _measure_gantt(self, inner_w):
+        S, xs = self._S, self.xs
+        cols, tasks = self.data["columns"], self.data["tasks"]
+        label_w = inner_w * 0.26
+        gap = 10.0 * S
+        grid_w = inner_w - label_w - gap
+        col_w = grid_w / len(cols)
+        heads, head_h = [], 0.0
+        for idx, c in enumerate(cols):
+            p = _para(c, xs["col_head"])
+            h = _wrap_h(p, col_w - 2.0)
+            if h > xs["col_head"].leading * 2 + 0.1:
+                raise ValueError(
+                    f"diagram(gantt).columns[{idx}]: '{c}' does not fit its column width; shorten it or use fewer columns"
+                )
+            heads.append((p, h))
+            head_h = max(head_h, h)
+        bar_h, rpad = 9.0 * S, 5.0 * S
+        rows, row_h = [], 0.0
+        for t in tasks:
+            acc = t.get("accent", False)
+            p = _para(t["label"], xs["title_sm_acc"] if acc else xs["title_sm"])
+            h = _wrap_h(p, label_w)
+            rows.append((t, p, h))
+            row_h = max(row_h, max(h, bar_h) + 2 * rpad)
+        head_gap = 5.0 * S
+        total = head_h + head_gap + row_h * len(tasks)
+        return total, {
+            "label_w": label_w, "gap": gap, "grid_w": grid_w, "col_w": col_w, "heads": heads,
+            "head_h": head_h, "head_gap": head_gap, "bar_h": bar_h, "rows": rows, "row_h": row_h,
+        }
+
+    def _draw_gantt(self, canvas, x0, body_top, detail):
+        dp, S = self.dp, self._S
+        col_w, row_h = detail["col_w"], detail["row_h"]
+        grid_x = x0 + detail["label_w"] + detail["gap"]
+        for idx, (p, h) in enumerate(detail["heads"]):
+            p.drawOn(canvas, grid_x + idx * col_w + 1.0, body_top - detail["head_h"])
+        grid_top = body_top - detail["head_h"] - detail["head_gap"]
+        n = len(detail["rows"])
+        grid_bot = grid_top - row_h * n
+        _draw_box(canvas, grid_x, grid_bot, detail["grid_w"], grid_top - grid_bot, self.white, dp["rule"], 0.6)
+        for c in range(1, len(detail["heads"])):
+            gx = grid_x + c * col_w
+            _draw_line(canvas, gx, grid_bot, gx, grid_top, dp["rule"], 0.4)
+        for idx, (t, p, h) in enumerate(detail["rows"]):
+            rb = grid_top - (idx + 1) * row_h
+            if idx < n - 1:
+                _draw_line(canvas, x0, rb, grid_x + detail["grid_w"], rb, dp["rule"], 0.4)
+            p.drawOn(canvas, x0, rb + (row_h - h) / 2.0)
+            acc = t.get("accent", False)
+            bx = grid_x + (t["start"] - 1) * col_w + 2.5 * S
+            bw = (t["end"] - t["start"] + 1) * col_w - 5.0 * S
+            col = dp["accent"] if acc else dp["muted"]
+            _draw_box(canvas, bx, rb + (row_h - detail["bar_h"]) / 2.0, bw, detail["bar_h"], col, col, 0.1)
+
+    # ── Variant 8: quadrant ─────────────────────────────────────────────────
+
+    def _measure_quadrant(self, inner_w):
+        S, xs, d = self._S, self.xs, self.data
+        gutter = 50.0 * S
+        grid_w = inner_w - gutter
+        cell_w = grid_w / 2.0
+        cpad, chip_px, chip_py, chip_gap = 7.0 * S, 5.0 * S, 3.2 * S, 4.0 * S
+        titles = d.get("quadrants")
+        cells, need_max = {}, 0.0
+        for qi, pos in enumerate(("tl", "tr", "bl", "br")):
+            t_p, t_h = None, 0.0
+            if titles:
+                t_p = _para(titles[qi], self.styles["node_eyebrow"])
+                t_h = _wrap_h(t_p, cell_w - 2 * cpad)
+            chips = []
+            for it in d["items"]:
+                if it["pos"] != pos:
+                    continue
+                acc = it.get("accent", False)
+                p = _para(it["label"], xs["chip_acc"] if acc else xs["chip"])
+                h = _wrap_h(p, cell_w - 2 * cpad - 2 * chip_px)
+                chips.append((it, p, h, h + 2 * chip_py))
+            need = 2 * cpad + t_h + (5.0 * S if t_p and chips else 0.0)
+            need += sum(c[3] for c in chips) + chip_gap * max(0, len(chips) - 1)
+            need_max = max(need_max, need)
+            cells[pos] = {"t_p": t_p, "t_h": t_h, "chips": chips}
+        cell_h = max(64.0 * S, need_max)
+        ylab_w = gutter - 12.0 * S
+        y_hi = _para(d["y_axis"]["high"], xs["axis"])
+        y_lo = _para(d["y_axis"]["low"], xs["axis"])
+        for name, p in (("high", y_hi), ("low", y_lo)):
+            if _wrap_h(p, ylab_w) > cell_h * 0.9:
+                raise ValueError(f"diagram(quadrant).y_axis.{name}: label overflows the axis gutter; shorten it")
+        half = grid_w / 2.0 - 4.0
+        x_lo = _para(d["x_axis"]["low"], xs["axis"])
+        x_hi = _para(d["x_axis"]["high"], xs["axis_r"])
+        x_h = max(_wrap_h(x_lo, half), _wrap_h(x_hi, half))
+        axis_gap = 9.0 * S
+        total = 2 * cell_h + axis_gap + x_h
+        return total, {
+            "gutter": gutter, "grid_w": grid_w, "cell_w": cell_w, "cell_h": cell_h, "cpad": cpad,
+            "chip_px": chip_px, "chip_py": chip_py, "chip_gap": chip_gap, "cells": cells,
+            "y_hi": y_hi, "y_lo": y_lo, "ylab_w": ylab_w, "x_lo": x_lo, "x_hi": x_hi, "half": half,
+            "axis_gap": axis_gap,
+        }
+
+    def _draw_quadrant(self, canvas, x0, body_top, detail):
+        dp, S = self.dp, self._S
+        cw, ch, cpad = detail["cell_w"], detail["cell_h"], detail["cpad"]
+        grid_x = x0 + detail["gutter"]
+        grid_bot = body_top - 2 * ch
+        origin = {"tl": (grid_x, grid_bot + ch), "tr": (grid_x + cw, grid_bot + ch), "bl": (grid_x, grid_bot), "br": (grid_x + cw, grid_bot)}
+        for pos, (cx, cy) in origin.items():
+            _draw_box(canvas, cx, cy, cw, ch, self.white, dp["rule"], 0.6)
+        canvas.saveState()
+        canvas.setStrokeColor(_hex(dp["ink"]))
+        canvas.setLineWidth(0.85)
+        canvas.rect(grid_x, grid_bot, 2 * cw, 2 * ch, stroke=1, fill=0)
+        canvas.restoreState()
+        for pos, (cx, cy) in origin.items():
+            cell = detail["cells"][pos]
+            top = cy + ch - cpad
+            if cell["t_p"]:
+                cell["t_p"].drawOn(canvas, cx + cpad, top - cell["t_h"])
+                top -= cell["t_h"] + (5.0 * S if cell["chips"] else 0.0)
+            for it, p, h, bh in cell["chips"]:
+                acc = it.get("accent", False)
+                fill_c, stroke_c, sw = (dp["accent_tint"], dp["accent"], 1.0) if acc else (dp["paper_2"], dp["rule"], 0.5)
+                _draw_box(canvas, cx + cpad, top - bh, cw - 2 * cpad, bh, fill_c, stroke_c, sw)
+                p.drawOn(canvas, cx + cpad + detail["chip_px"], top - bh + detail["chip_py"])
+                top -= bh + detail["chip_gap"]
+        ax = grid_x - 5.0 * S
+        _draw_arrow(canvas, ax, grid_bot, ax, body_top, dp["muted"])
+        ay = grid_bot - 5.0 * S
+        _draw_arrow(canvas, grid_x, ay, grid_x + 2 * cw, ay, dp["muted"])
+        hy = _wrap_h(detail["y_hi"], detail["ylab_w"])
+        detail["y_hi"].drawOn(canvas, x0, body_top - hy)
+        _wrap_h(detail["y_lo"], detail["ylab_w"])
+        detail["y_lo"].drawOn(canvas, x0, grid_bot)
+        half = detail["half"]
+        lo_h = _wrap_h(detail["x_lo"], half)
+        hi_h = _wrap_h(detail["x_hi"], half)
+        xy = grid_bot - detail["axis_gap"]
+        detail["x_lo"].drawOn(canvas, grid_x, xy - lo_h)
+        detail["x_hi"].drawOn(canvas, grid_x + 2 * cw - half, xy - hi_h)
+
+    # ── Variant 9: compare ──────────────────────────────────────────────────
+
+    def _measure_compare(self, inner_w):
+        S, xs = self._S, self.xs
+        crit, opts = self.data["criteria"], self.data["options"]
+        label_w = inner_w * 0.19
+        gap, card_gap, cpad, rpad = 10.0 * S, 8.0 * S, 8.0 * S, 6.0 * S
+        m = len(opts)
+        card_w = (inner_w - label_w - gap - card_gap * (m - 1)) / m
+        tw = card_w - 2 * cpad
+        heads, head_h = [], 0.0
+        for o in opts:
+            p = _para(o["title"], xs["title_acc"] if o.get("accent") else xs["title"])
+            h = _wrap_h(p, tw)
+            heads.append(p)
+            head_h = max(head_h, h)
+        head_h += 2 * cpad * 0.85
+        rows = []
+        for k, c in enumerate(crit):
+            lp = _para(c, xs["crit"])
+            lh = _wrap_h(lp, label_w)
+            vals, mh = [], lh
+            for o in opts:
+                vp = _para(o["values"][k], xs["cell"])
+                vh = _wrap_h(vp, tw)
+                vals.append((vp, vh))
+                mh = max(mh, vh)
+            rows.append({"lp": lp, "lh": lh, "vals": vals, "h": mh + 2 * rpad})
+        total = head_h + sum(r["h"] for r in rows)
+        return total, {
+            "label_w": label_w, "gap": gap, "card_gap": card_gap, "card_w": card_w, "cpad": cpad,
+            "heads": heads, "head_h": head_h, "rows": rows,
+        }
+
+    def _draw_compare(self, canvas, x0, body_top, detail):
+        dp = self.dp
+        opts = self.data["options"]
+        card_w, cpad, head_h = detail["card_w"], detail["cpad"], detail["head_h"]
+        total = head_h + sum(r["h"] for r in detail["rows"])
+        for j, o in enumerate(opts):
+            cx = x0 + detail["label_w"] + detail["gap"] + j * (card_w + detail["card_gap"])
+            acc = o.get("accent", False)
+            fill_c, stroke_c, sw = self._card_colors(acc)
+            _draw_box(canvas, cx, body_top - total, card_w, total, fill_c, stroke_c, sw)
+            p = detail["heads"][j]
+            ph = _wrap_h(p, card_w - 2 * cpad)
+            p.drawOn(canvas, cx + cpad, body_top - head_h / 2.0 - ph / 2.0)
+            _draw_line(canvas, cx, body_top - head_h, cx + card_w, body_top - head_h, dp["accent"] if acc else dp["ink"], 0.75)
+            y = body_top - head_h
+            for k, row in enumerate(detail["rows"]):
+                vp, vh = row["vals"][j]
+                vp.drawOn(canvas, cx + cpad, y - row["h"] + (row["h"] - vh) / 2.0)
+                y -= row["h"]
+                if k < len(detail["rows"]) - 1:
+                    _draw_line(canvas, cx + cpad, y, cx + card_w - cpad, y, dp["accent"] if acc else dp["rule"], 0.5)
+        y = body_top - head_h
+        for k, row in enumerate(detail["rows"]):
+            row["lp"].drawOn(canvas, x0, y - row["h"] + (row["h"] - row["lh"]) / 2.0)
+            y -= row["h"]
+            if k < len(detail["rows"]) - 1:
+                _draw_line(canvas, x0, y, x0 + detail["label_w"], y, dp["rule"], 0.5)
+
+    # ── Variant 10: tree ────────────────────────────────────────────────────
+
+    def _measure_tree(self, inner_w):
+        S, xs = self._S, self.xs
+        root = self.data["root"]
+        pad, gap, v_gap, indent, c_gap, c_top = 7.0 * S, 10.0 * S, 22.0 * S, 12.0 * S, 6.0 * S, 8.0 * S
+
+        def card(node, w, small):
+            acc = node.get("accent", False)
+            if small:
+                st = xs["title_sm_acc"] if acc else xs["title_sm"]
+            else:
+                st = xs["title_acc"] if acc else xs["title"]
+            parts = [_para(node["title"], st)]
+            if node.get("body"):
+                parts.append(_para(node["body"], xs["body_sm"] if small else xs["body"]))
+            m, h = _wrap_stack(parts, w - 2 * pad, 2.0)
+            return {"node": node, "m": m, "h": h + 2 * pad}
+
+        root_w = min(inner_w, max(inner_w * 0.34, 150.0 * S))
+        rc = card(root, root_w, False)
+        l1 = root["children"]
+        w1 = (inner_w - gap * (len(l1) - 1)) / len(l1)
+        l1c = [card(n, w1, False) for n in l1]
+        l1_h = max(c["h"] for c in l1c)
+        w2 = w1 - indent
+        cols, col_h = [], 0.0
+        for n in l1:
+            kids = [card(c, w2, True) for c in n.get("children", [])]
+            h = sum(k["h"] for k in kids) + c_gap * max(0, len(kids) - 1)
+            cols.append(kids)
+            col_h = max(col_h, h)
+        total = rc["h"] + v_gap + l1_h + (c_top + col_h if col_h else 0.0)
+        return total, {
+            "pad": pad, "gap": gap, "v_gap": v_gap, "indent": indent, "c_gap": c_gap, "c_top": c_top,
+            "root_w": root_w, "root": rc, "w1": w1, "l1": l1c, "l1_h": l1_h, "w2": w2, "cols": cols,
+        }
+
+    def _draw_tree(self, canvas, x0, body_top, detail):
+        dp = self.dp
+        inner_w = self._layout["inner_w"]
+        pad = detail["pad"]
+
+        def box(info, x, top, w, h, tone):
+            node = info["node"]
+            fill_c, stroke_c, sw = self._card_colors(node.get("accent", False), tone)
+            if tone == "root" and not node.get("accent"):
+                fill_c, stroke_c, sw = self.white, dp["ink"], 1.1
+            _draw_box(canvas, x, top - h, w, h, fill_c, stroke_c, sw)
+            _draw_stack(canvas, info["m"], x + pad, top - pad, 2.0)
+
+        rc = detail["root"]
+        rx = x0 + (inner_w - detail["root_w"]) / 2.0
+        box(rc, rx, body_top, detail["root_w"], rc["h"], "root")
+        y1 = body_top - rc["h"]
+        bus_y = y1 - detail["v_gap"] / 2.0
+        l1_top = y1 - detail["v_gap"]
+        w1 = detail["w1"]
+        centers = [x0 + i * (w1 + detail["gap"]) + w1 / 2.0 for i in range(len(detail["l1"]))]
+        _draw_line(canvas, x0 + inner_w / 2.0, y1, x0 + inner_w / 2.0, bus_y, dp["muted"], 0.8)
+        _draw_line(canvas, centers[0], bus_y, centers[-1], bus_y, dp["muted"], 0.8)
+        for i, info in enumerate(detail["l1"]):
+            acc = info["node"].get("accent", False)
+            _draw_line(canvas, centers[i], bus_y, centers[i], l1_top, dp["accent"] if acc else dp["muted"], 0.8)
+            lx = centers[i] - w1 / 2.0
+            box(info, lx, l1_top, w1, detail["l1_h"], "default")
+            kids = detail["cols"][i]
+            if not kids:
+                continue
+            spine_x = lx + detail["indent"] / 2.0
+            cy = l1_top - detail["l1_h"] - detail["c_top"]
+            last_mid = cy
+            for k in kids:
+                box(k, lx + detail["indent"], cy, detail["w2"], k["h"], "muted")
+                mid = cy - k["h"] / 2.0
+                k_acc = k["node"].get("accent", False)
+                _draw_line(canvas, spine_x, mid, lx + detail["indent"], mid, dp["accent"] if k_acc else dp["muted"], 0.8)
+                last_mid = mid
+                cy -= k["h"] + detail["c_gap"]
+            _draw_line(canvas, spine_x, l1_top - detail["l1_h"], spine_x, last_mid, dp["muted"], 0.8)
+
+    # ── Variants 11–12: funnel / pyramid (shared band stack) ────────────────
+
+    def _measure_bands(self, inner_w, variant):
+        S, xs = self._S, self.xs
+        levels = self.data["levels"]
+        n = len(levels)
+        has_body = any(lv.get("body") for lv in levels)
+        ann_gap = 16.0 * S
+        shape_w = inner_w * (0.54 if has_body else 0.70)
+        ann_w = inner_w - shape_w - ann_gap
+        if variant == "funnel":
+            w_top, w_bot = shape_w, shape_w * 0.40
+        else:
+            w_top, w_bot = shape_w * 0.30, shape_w
+        pad_x, pad_y, band_gap = 8.0 * S, 6.0 * S, 3.0 * S
+        max_text = xs["c_title"].leading * 2 + 1.5 + xs["c_value"].leading + 0.5
+
+        def wf(f):
+            return w_top + (w_bot - w_top) * f
+
+        bands, band_h = [], 24.0 * S
+        for i, lv in enumerate(levels):
+            tw = min(wf(i / n), wf((i + 1) / n)) - 2 * pad_x
+            if tw < 24.0 * S:
+                raise ValueError(f"diagram({variant}).levels[{i}]: band too narrow for its text; use fewer levels")
+            acc = lv.get("accent", False)
+            parts = [_para(lv["title"], xs["c_title_acc"] if acc else xs["c_title"])]
+            if lv.get("value"):
+                parts.append(_para(lv["value"], xs["c_value"]))
+            m, h = _wrap_stack(parts, tw, 1.5)
+            if h > max_text:
+                raise ValueError(
+                    f"diagram({variant}).levels[{i}]: title/value wraps past 2 lines inside its band; shorten it"
+                )
+            ap, ah = None, 0.0
+            if lv.get("body"):
+                ap = _para(lv["body"], xs["body"])
+                ah = _wrap_h(ap, ann_w)
+            band_h = max(band_h, h + 2 * pad_y, ah + 2.0)
+            bands.append({"lv": lv, "m": m, "h": h, "tw": tw, "ap": ap, "ah": ah})
+        total = n * band_h + (n - 1) * band_gap
+        return total, {
+            "has_body": has_body, "ann_gap": ann_gap, "ann_w": ann_w, "shape_w": shape_w,
+            "w_top": w_top, "w_bot": w_bot, "band_gap": band_gap, "band_h": band_h, "bands": bands,
+            "total_h": total,
+        }
+
+    def _measure_funnel(self, inner_w):
+        return self._measure_bands(inner_w, "funnel")
+
+    def _measure_pyramid(self, inner_w):
+        return self._measure_bands(inner_w, "pyramid")
+
+    def _draw_bands(self, canvas, x0, body_top, detail):
+        dp = self.dp
+        inner_w = self._layout["inner_w"]
+        bh, g = detail["band_h"], detail["band_gap"]
+        n = len(detail["bands"])
+        total = n * bh + (n - 1) * g
+        shape_w = detail["shape_w"]
+        left = x0 if detail["has_body"] else x0 + (inner_w - shape_w) / 2.0
+        cx = left + shape_w / 2.0
+        ann_x = x0 + shape_w + detail["ann_gap"]
+
+        def wf(off):
+            return detail["w_top"] + (detail["w_bot"] - detail["w_top"]) * (off / total)
+
+        for i, b in enumerate(detail["bands"]):
+            top_off = i * (bh + g)
+            wt, wb = wf(top_off), wf(top_off + bh)
+            yt = body_top - top_off
+            yb = yt - bh
+            fill_c, stroke_c, sw = self._card_colors(b["lv"].get("accent", False))
+            _draw_polygon(canvas, [(cx - wt / 2, yt), (cx + wt / 2, yt), (cx + wb / 2, yb), (cx - wb / 2, yb)], fill_c, stroke_c, sw)
+            for p, _h in b["m"]:
+                p.wrap(b["tw"], 10000)
+            _draw_stack(canvas, b["m"], cx - b["tw"] / 2.0, yb + (bh + b["h"]) / 2.0, 1.5)
+            if b["ap"]:
+                mid = yb + bh / 2.0
+                edge = cx + (wt + wb) / 4.0
+                _draw_line(canvas, edge + 3.0, mid, ann_x - 4.0, mid, dp["rule"], 0.5)
+                _wrap_h(b["ap"], detail["ann_w"])
+                b["ap"].drawOn(canvas, ann_x, mid - b["ah"] / 2.0)
+
+    def _draw_funnel(self, canvas, x0, body_top, detail):
+        self._draw_bands(canvas, x0, body_top, detail)
+
+    def _draw_pyramid(self, canvas, x0, body_top, detail):
+        self._draw_bands(canvas, x0, body_top, detail)
+
+    # ── Variant 13: venn ────────────────────────────────────────────────────
+
+    def _measure_venn(self, inner_w, r=None):
+        S, xs = self._S, self.xs
+        sets = self.data["sets"]
+        n = len(sets)
+        d_fac = 1.2 if n == 2 else 1.0
+        hf = 2.0 if n == 2 else 2.0 + d_fac * math.sqrt(3) / 2.0
+        has_legend = any(st.get("body") for st in sets)
+        # 16:9 is short and wide: the legend sits in a right-hand column instead of below.
+        side = self.presentation and has_legend
+        shape_w = inner_w * 0.58 if side else inner_w
+        r_max = shape_w * 0.92 / (2.0 + d_fac)
+        if r is None:
+            r = min(r_max, (52.0 if side else 64.0) * S)
+        tw = r * (0.78 if n == 2 else 0.7)
+        titles = []
+        for i, st in enumerate(sets):
+            p = _para(st["title"], xs["c_title_acc"] if st.get("accent") else xs["c_title"])
+            h = _wrap_h(p, tw)
+            if h > r * 0.55:
+                raise ValueError(f"diagram(venn).sets[{i}].title: text overflows its circle; shorten it")
+            titles.append((p, h))
+        center = None
+        if self.data.get("center_label"):
+            cw = r * (0.62 if n == 2 else 0.6)
+            cp = _para(self.data["center_label"], xs["c_center"])
+            chh = _wrap_h(cp, cw)
+            if chh > r * (0.5 if n == 2 else 0.4):
+                raise ValueError("diagram(venn).center_label: text overflows the overlap area; shorten it")
+            center = (cp, chh, cw)
+        legend, legend_h, legend_gap = [], 0.0, 12.0 * S
+        side_gap = 20.0 * S
+        lw = inner_w - shape_w - side_gap if side else (inner_w - 12.0 * S * (n - 1)) / n
+        if has_legend:
+            for st in sets:
+                acc = st.get("accent", False)
+                parts = [_para(st["title"], xs["title_sm_acc"] if acc else xs["title_sm"])]
+                if st.get("body"):
+                    parts.append(_para(st["body"], xs["body"]))
+                m, h = _wrap_stack(parts, lw, 2.0)
+                legend.append((m, h))
+                legend_h = legend_h + h + (legend_gap if legend_h else 0.0) if side else max(legend_h, h)
+        if side:
+            total = max(hf * r, legend_h)
+        else:
+            total = hf * r + (legend_gap + legend_h if legend else 0.0)
+        return total, {
+            "r": r, "r_max": r_max, "hf": hf, "d": d_fac * r, "tw": tw, "titles": titles, "center": center,
+            "legend": legend, "legend_gap": legend_gap, "legend_h": legend_h, "lw": lw, "side": side,
+            "shape_w": shape_w, "side_gap": side_gap, "total_h": total,
+        }
+
+    def _draw_venn(self, canvas, x0, body_top, detail):
+        dp, S = self.dp, self._S
+        inner_w = self._layout["inner_w"]
+        sets = self.data["sets"]
+        r, d = detail["r"], detail["d"]
+        cx = x0 + detail["shape_w"] / 2.0
+        shape_h = detail["hf"] * r
+        yt = body_top - r - (max(0.0, detail["total_h"] - shape_h) / 2.0 if detail["side"] else 0.0)
+        if len(sets) == 2:
+            centers = [(cx - d / 2.0, yt), (cx + d / 2.0, yt)]
+            label_pts = [(cx - d / 2.0 - r * 0.42, yt), (cx + d / 2.0 + r * 0.42, yt)]
+            mid = (cx, yt)
+        else:
+            h = d * math.sqrt(3) / 2.0
+            centers = [(cx - d / 2.0, yt), (cx + d / 2.0, yt), (cx, yt - h)]
+            gx, gy = cx, yt - h / 3.0
+            label_pts = []
+            for px, py in centers:
+                ux, uy = px - gx, py - gy
+                L = math.hypot(ux, uy)
+                label_pts.append((px + ux / L * r * 0.48, py + uy / L * r * 0.48))
+            mid = (gx, gy)
+        for st, (px, py) in zip(sets, centers):
+            acc = st.get("accent", False)
+            canvas.saveState()
+            canvas.setFillColor(_hex(dp["accent_tint"] if acc else dp["paper_2"]))
+            canvas.setFillAlpha(0.85 if acc else 0.55)
+            canvas.circle(px, py, r, stroke=0, fill=1)
+            canvas.restoreState()
+        for st, (px, py) in zip(sets, centers):
+            acc = st.get("accent", False)
+            canvas.saveState()
+            canvas.setStrokeColor(_hex(dp["accent"] if acc else dp["ink"]))
+            canvas.setLineWidth(1.2 if acc else 0.8)
+            canvas.circle(px, py, r, stroke=1, fill=0)
+            canvas.restoreState()
+        tw = detail["tw"]
+        for (p, h), (lx, ly) in zip(detail["titles"], label_pts):
+            p.wrap(tw, 10000)
+            p.drawOn(canvas, lx - tw / 2.0, ly - h / 2.0)
+        if detail["center"]:
+            cp, chh, cw = detail["center"]
+            cp.wrap(cw, 10000)
+            cp.drawOn(canvas, mid[0] - cw / 2.0, mid[1] - chh / 2.0)
+        if detail["legend"] and detail["side"]:
+            lx = x0 + detail["shape_w"] + detail["side_gap"]
+            top = body_top - max(0.0, detail["total_h"] - detail["legend_h"]) / 2.0
+            for j, (m, h) in enumerate(detail["legend"]):
+                if j:
+                    _draw_line(canvas, lx, top + detail["legend_gap"] / 2.0, lx + detail["lw"], top + detail["legend_gap"] / 2.0, dp["rule"], 0.5)
+                _draw_stack(canvas, m, lx, top, 2.0)
+                top -= h + detail["legend_gap"]
+        elif detail["legend"]:
+            top = body_top - detail["hf"] * r - detail["legend_gap"]
+            for j, (m, h) in enumerate(detail["legend"]):
+                _draw_stack(canvas, m, x0 + j * (detail["lw"] + 12.0 * S), top, 2.0)
+
     # ── Render ──────────────────────────────────────────────────────────────
 
     def draw(self):
@@ -1102,6 +2093,8 @@ class DiagramFlowable(Flowable):
             self._draw_layers(c, lo["pad_x"], body_top, lo["detail"])
         elif variant == "cycle":
             self._draw_cycle(c, lo["pad_x"], body_top, lo["detail"])
+        elif variant in EXTENDED_DIAGRAM_VARIANTS:
+            getattr(self, f"_draw_{variant}")(c, lo["pad_x"], body_top, lo["detail"])
 
         if lo["cap_p"]:
             lo["cap_p"].drawOn(c, 0, 0)
