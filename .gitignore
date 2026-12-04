@@ -5,3 +5,4 @@ __pycache__/
 *.png
 !docs/samples/*.pdf
 !docs/samples/*.png
+.venv/

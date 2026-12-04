@@ -19,7 +19,7 @@ Markdown(`.md`) 파일 하나로 **한국어 A4 보고서**와 **16:9 발표 슬
 - 문서마다 디자인이 달라지지 않게 **같은 규칙으로 일관되게** 출력하고 싶은 분
 - 에이전트(Claude Code, Codex 등)에게 보고서·발표 자료 작성을 맡기고 싶은 분
 
-## 3단계로 시작하기
+## 4단계로 시작하기
 
 ### 1. 한글 글꼴 준비
 
@@ -45,9 +45,30 @@ cp -R skills/report-design ~/.claude/skills/
 
 에이전트에서 쓸 때는 "이 md를 A4 보고서로 만들어 줘", "이 내용을 16:9 슬라이드로 만들어 줘"처럼 요청하면 됩니다.
 
-### 3. 직접 실행해 보기
+### 3. 실행 환경 준비 (둘 중 하나)
 
-[uv](https://docs.astral.sh/uv/)가 있으면 필요한 패키지(`reportlab`, `pypdf`, `rdflib`)를 따로 설치하지 않아도 됩니다.
+필요한 패키지는 `reportlab`, `pypdf`, `rdflib`이고 Python 3.10 이상이 필요합니다.
+
+**방법 A. 가상환경에 설치 (권장)**: 스킬 폴더 안에 `.venv`를 만들고 패키지를 한 번 설치합니다. 시스템 Python은 건드리지 않습니다.
+
+```bash
+bash skills/report-design/scripts/setup_venv.sh
+```
+
+- uv가 있으면 uv로, 없으면 표준 `python3 -m venv`로 만듭니다. 3.10 이상인 Python을 알아서 찾고, uv가 있으면 없는 버전도 내려받습니다.
+- 끝나면 패키지 버전, PNG 출력 도구(`pdftoppm`), 한글 글꼴이 준비됐는지 알려 줍니다.
+- 다시 만들려면 `--force`, Python을 직접 고르려면 `PYTHON=/path/to/python3.12`를 앞에 붙입니다.
+- 이후에는 `skills/report-design/.venv/bin/python`으로 실행합니다.
+
+```bash
+skills/report-design/.venv/bin/python skills/report-design/scripts/render_md.py \
+  --input skills/report-design/examples/sample-handbook.md \
+  --output ./handbook.pdf
+```
+
+**방법 B. uv로 바로 실행**: [uv](https://docs.astral.sh/uv/)가 있으면 설치 없이 실행할 때마다 필요한 패키지를 받아 씁니다. 아래 예시는 이 방식입니다.
+
+### 4. 직접 실행해 보기
 
 **A4 문서**
 
@@ -190,6 +211,8 @@ center: 지속 자산화
 | `at most 2 focal accent nodes ...` | 다이어그램 강조(`*`)는 2개까지만 쓸 수 있습니다 |
 | `Expected N pages, got M.` | `--expect-pages`와 실제 쪽 수가 다릅니다. 내용이 늘었는지 확인해 주세요 |
 | PNG가 생기지 않음 | `pdftoppm`(poppler)이 필요합니다. macOS는 `brew install poppler` |
+| `reportlab requires 3.10+` | Python 3.9 이하로 실행했습니다. `bash skills/report-design/scripts/setup_venv.sh`로 3.10 이상 가상환경을 만들어 쓰세요 |
+| `Python 3.10 이상을 찾지 못했습니다` | `setup_venv.sh`가 맞는 Python을 못 찾았습니다. uv를 설치하거나 `PYTHON=/path/to/python3.10+`로 지정하세요 |
 
 ---
 

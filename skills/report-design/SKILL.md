@@ -23,6 +23,7 @@ Take a Markdown (`.md`) file as the source of truth — whether a plain Obsidian
    - **Slide mode (`--layout slide`)**: Separate slides with `---`. Give **every slide** one crisp `#` or `##` headline (optionally `EYEBROW :: 슬라이드 헤드라인`), use `###` only for secondary subheads, and keep **one diagram per slide**.
    - Insert concise ```` ```diagram <variant> ```` (`steps`, `boundary`, `pipeline`, `layers`, `cycle`) and ```` ```metrics ```` blocks only where visual topology beats prose. Reserve focal accent (`*`) for **at most 1–2 nodes per diagram**. See [references/markdown-guide.md](references/markdown-guide.md) and [references/diagram-grammar.md](references/diagram-grammar.md).
 3. **Render with `scripts/render_md.py`**:
+   - **Python environment**: if `.venv/bin/python` exists in this skill folder, run the script with it (`.venv/bin/python scripts/render_md.py ...`). Otherwise use the `uv run --with ...` form below. To create the venv once: `bash scripts/setup_venv.sh` (Python 3.10+, installs `requirements.txt`; `--force` rebuilds).
    ```bash
    # A4 Document PDF (default: --layout document --theme editorial)
    uv run --with reportlab --with pypdf --with rdflib python3 scripts/render_md.py \
