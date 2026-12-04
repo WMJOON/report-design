@@ -27,7 +27,7 @@ rd:SlideLayout a rd:Layout ;
     rd:hasTypography
         rd:SlideCover , rd:SlideHeadline , rd:SlideSubhead , rd:SlideBody , rd:SlideSmall , rd:SlideMetric .
 
-rd:SlideCover    a rd:TypographyRole ; rd:role "cover"    ; rd:fontSize "28"^^xsd:decimal   ; rd:leading "35"^^xsd:decimal   ; rd:spaceBefore "4"^^xsd:decimal ; rd:spaceAfter "6"^^xsd:decimal .
+rd:SlideCover    a rd:TypographyRole ; rd:role "cover"    ; rd:fontSize "32"^^xsd:decimal   ; rd:leading "40"^^xsd:decimal   ; rd:spaceBefore "4"^^xsd:decimal ; rd:spaceAfter "8"^^xsd:decimal .
 rd:SlideHeadline a rd:TypographyRole ; rd:role "headline" ; rd:fontSize "20.5"^^xsd:decimal ; rd:leading "26.5"^^xsd:decimal ; rd:spaceBefore "2"^^xsd:decimal ; rd:spaceAfter "6"^^xsd:decimal .
 rd:SlideSubhead  a rd:TypographyRole ; rd:role "subhead"  ; rd:fontSize "12.5"^^xsd:decimal ; rd:leading "17.5"^^xsd:decimal ; rd:spaceBefore "5"^^xsd:decimal ; rd:spaceAfter "4"^^xsd:decimal .
 rd:SlideBody     a rd:TypographyRole ; rd:role "body"     ; rd:fontSize "10.5"^^xsd:decimal ; rd:leading "16.5"^^xsd:decimal ; rd:spaceBefore "0"^^xsd:decimal ; rd:spaceAfter "0"^^xsd:decimal .

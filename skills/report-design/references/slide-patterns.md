@@ -3,13 +3,14 @@
 `assets/layout/slide.ttl`은 16:9 와이드스크린(`13.333" × 7.5"`)과 **슬라이드별 Headline(`20.5pt Bold`)** 체계를 고정합니다. 아래 6가지 슬라이드 아키타입을 조합해 일관된 발표 덱을 빠르게 구성할 수 있습니다.
 
 ## 슬라이드 설계 원칙
-- `---`로 슬라이드를 구분하고, **모든 슬라이드에 `#` 또는 `##` 헤드라인을 정확히 1개** 둡니다.
-- 본문 슬라이드는 `## EYEBROW :: 핵심 결론형 헤드라인` 형식을 권장합니다.
+- 프론트매터(`title`, `subtitle`, `eyebrow`) 바로 뒤에 `---`를 두면 **전용 표지 슬라이드(Cover, `32pt`)** 가 생성됩니다.
+- 모든 본문 슬라이드는 `SlideHeaderFlowable`을 통해 `eyebrow` 유무와 무관하게 **헤드라인(`20.5pt Bold`)의 크기와 Y 좌표(Reading Line)가 항상 동일**하게 고정됩니다.
+- `---`로 슬라이드를 구분하고, **모든 본문 슬라이드에 `#` 또는 `##` 헤드라인을 정확히 1개** 둡니다(`## EYEBROW :: 핵심 결론형 헤드라인` 권장).
 - 슬라이드 1장에는 **시각 요소 1개**(다이어그램 1개 또는 표 1개 또는 지표 3열) + **짧은 결론 1개**(`> [!decision]` 또는 `> [!important]`)만 배치합니다.
 
 ---
 
-## 아키타입 1: 표지 + 전체 로드맵 (`Cover + Steps`)
+## 아키타입 1: 전용 표지 + 다음 슬라이드 로드맵 (`Cover Slide + Steps`)
 ```markdown
 ---
 eyebrow: STRATEGY BRIEF | Q3 ROADMAP
@@ -18,6 +19,10 @@ subtitle: 핵심 병목 해소와 팀 공용 자산화를 위한 4단계 실행�
 footer_left: PRODUCT OPS · INTERNAL
 footer_right: 2099.07.01
 ---
+
+---
+
+## ROADMAP :: 4단계 실행 로드맵
 
 ```diagram steps
 eyebrow: 4-PHASE EXECUTION PLAN

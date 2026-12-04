@@ -1,10 +1,14 @@
 ---
-eyebrow: EDITORIAL SLIDES | 16:9 MARKDOWN + TTL | DEMO ONLY
+eyebrow: EDITORIAL SLIDES | 16:9 MARKDOWN + {LAYOUT, THEME}.TTL | DEMO ONLY
 title: 마크다운 기반 16:9 발표 슬라이드
-subtitle: 구분선(---)으로 슬라이드를 나누고 {layout, theme}.ttl로 1920×1080 PNG까지 한 번에 출력합니다.
+subtitle: 전용 표지(1장)와 동일한 리딩 라인에 고정된 본문 헤드라인(2~5장), 그리고 5종 벡터 다이어그램을 1920×1080 PNG까지 한 번에 출력합니다.
 footer_left: REPORT-DESIGN SLIDES DEMO · 가상 데이터
 footer_right: 2099.12.31
 ---
+
+---
+
+## SLIDE 01 | ORG LOOP :: 최소 공통 레이어 위에서 개인 역량이 축적되는 순환
 
 ```diagram steps
 eyebrow: ORG LOOP · 최소 공통 레이어 위에서 쌓이는 가상 순환 흐름

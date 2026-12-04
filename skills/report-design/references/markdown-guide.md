@@ -20,8 +20,8 @@
   - Level skipping (e.g. `H1 → H3` without `H2`, or `H2 → H4` without `H3`) is rejected before rendering.
 - **Slide (`--layout slide`)**:
   - Separate slides with `---`.
-  - Slide 1 uses `Cover` (`28pt Bold`) for frontmatter `title` or `#`.
-  - Every content slide **must have exactly one `#` or `##` headline**, rendered as `SlideHeadline` (`20.5pt Bold`) with optional `EYEBROW :: 헤드라인`.
+  - Placing `---` immediately after frontmatter renders Slide 1 as a dedicated **Editorial Cover Slide** (`Cover 32pt Bold`, vertical accent bar, centered composition).
+  - Every content slide **must have exactly one `#` or `##` headline**, rendered via `SlideHeaderFlowable` (`20.5pt Bold`) anchored at a **fixed Y reading line** regardless of whether an `eyebrow` is present.
   - Use `###` for optional internal `Subhead` (`12.5pt SemiBold`). Slides missing a headline or containing multiple headlines are rejected before rendering.
 
 ## 3. Document metadata (optional frontmatter)

@@ -184,6 +184,88 @@ class AccentBlock(Flowable):
         c.restoreState()
 
 
+class SlideHeaderFlowable(Flowable):
+    """Fixed-slot slide header so every slide's headline sits on the exact same reading line."""
+
+    EYEBROW_SLOT_H = 14.0
+    BOTTOM_GAP = 10.0
+
+    def __init__(self, eyebrow, headline, style):
+        super().__init__()
+        self.eyebrow_p = Paragraph(inline_md(eyebrow), style["eyebrow"]) if eyebrow else None
+        self.headline_p = Paragraph(inline_md(headline), style["headline"])
+        self.width = self.height = 0
+        self._eyebrow_h = 0.0
+        self._headline_h = 0.0
+
+    def wrap(self, avail_width, avail_height):
+        self.width = avail_width
+        if self.eyebrow_p is not None:
+            _, self._eyebrow_h = self.eyebrow_p.wrap(avail_width, avail_height)
+        _, self._headline_h = self.headline_p.wrap(avail_width, avail_height)
+        self.height = self.EYEBROW_SLOT_H + self._headline_h + self.BOTTOM_GAP
+        return avail_width, self.height
+
+    def draw(self):
+        c = self.canv
+        c.saveState()
+        if self.eyebrow_p is not None:
+            self.eyebrow_p.drawOn(c, 0, self.height - self._eyebrow_h)
+        headline_y = self.height - self.EYEBROW_SLOT_H - self._headline_h
+        self.headline_p.drawOn(c, 0, headline_y)
+        c.restoreState()
+
+
+class CoverSlideFlowable(Flowable):
+    """Dedicated 16:9 editorial cover slide with vertical centering and accent rule."""
+
+    def __init__(self, meta, tokens, style, frame_height):
+        super().__init__()
+        self.meta = meta
+        self.tokens = tokens
+        self.style = style
+        self.frame_height = frame_height
+        self.width = self.height = 0
+        self._items = []
+        self._total_h = 0.0
+
+    def wrap(self, avail_width, avail_height):
+        self.width = avail_width
+        self.height = min(avail_height, self.frame_height)
+        items = []
+        if self.meta.get("eyebrow"):
+            items.append((Paragraph(inline_md(self.meta["eyebrow"]), self.style["eyebrow"]), 8.0))
+        items.append((Paragraph(inline_md(self.meta["title"]), self.style["cover"]), 10.0))
+        if self.meta.get("subtitle"):
+            items.append((Paragraph(inline_md(self.meta["subtitle"]), self.style["subtitle"]), 0.0))
+
+        measured = []
+        total = 0.0
+        for idx, (p, gap) in enumerate(items):
+            _, ph = p.wrap(avail_width - 18.0, avail_height)
+            measured.append((p, ph, gap if idx < len(items) - 1 else 0.0))
+            total += ph + (gap if idx < len(items) - 1 else 0.0)
+        self._items = measured
+        self._total_h = total
+        return avail_width, self.height
+
+    def draw(self):
+        c = self.canv
+        c.saveState()
+        top_y = (self.height + self._total_h) * 0.52
+        bot_y = top_y - self._total_h
+        c.setStrokeColor(_hex(self.tokens["color"]["accent"]))
+        c.setLineWidth(3.0)
+        c.line(0, bot_y - 4.0, 0, top_y + 4.0)
+
+        cursor = top_y
+        for p, ph, gap in self._items:
+            cursor -= ph
+            p.drawOn(c, 16.0, cursor)
+            cursor -= gap
+        c.restoreState()
+
+
 # ── Markdown + Diagram Block Parsing ─────────────────────────────────────────
 
 def _parse_frontmatter(text):
@@ -679,14 +761,17 @@ def _smart_col_widths(columns, rows, total_w):
     return [w * scale for w in clamped]
 
 
-def blocks_to_flowables(meta, blocks, tokens, style, content_width, mode):
+def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode):
     c = tokens["color"]
     presentation = mode == "slide"
     gap = tokens["spacing"]["row_gap"]
     col_gap = tokens["spacing"]["column_gap"]
     story = []
 
-    if meta.get("title"):
+    is_dedicated_cover = presentation and bool(meta.get("title")) and bool(blocks) and blocks[0]["kind"] == "pagebreak"
+    if is_dedicated_cover:
+        story.append(CoverSlideFlowable(meta, tokens, style, frame_height))
+    elif meta.get("title"):
         if meta.get("eyebrow"):
             story.append(Paragraph(inline_md(meta["eyebrow"]), style["eyebrow"]))
         title_style = style["cover"] if presentation else style["h1"]
@@ -705,21 +790,24 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, mode):
             continue
 
         if kind == "heading":
-            h_flow = []
-            if blk.get("eyebrow"):
-                h_flow.append(Paragraph(inline_md(blk["eyebrow"]), style["eyebrow"]))
             if presentation:
-                if blk["level"] == 1 and slide_index == 1 and not meta.get("title"):
-                    st_key = "cover"
-                elif blk["level"] in {1, 2}:
-                    st_key = "headline"
+                if blk["level"] in {1, 2}:
+                    story.append(SlideHeaderFlowable(blk.get("eyebrow"), blk["text"], style))
                 else:
-                    st_key = "subhead"
+                    h_flow = []
+                    if blk.get("eyebrow"):
+                        h_flow.append(Paragraph(inline_md(blk["eyebrow"]), style["eyebrow"]))
+                    h_flow.append(Paragraph(inline_md(blk["text"]), style["subhead"]))
+                    story.append(KeepTogether(h_flow))
+                    story.append(Spacer(1, gap * 0.35))
             else:
+                h_flow = []
+                if blk.get("eyebrow"):
+                    h_flow.append(Paragraph(inline_md(blk["eyebrow"]), style["eyebrow"]))
                 st_key = {1: "h1", 2: "h2", 3: "h3", 4: "h4"}.get(blk["level"], "h4")
-            h_flow.append(Paragraph(inline_md(blk["text"]), style[st_key]))
-            story.append(KeepTogether(h_flow))
-            story.append(Spacer(1, gap * (0.45 if presentation else 0.3)))
+                h_flow.append(Paragraph(inline_md(blk["text"]), style[st_key]))
+                story.append(KeepTogether(h_flow))
+                story.append(Spacer(1, gap * 0.3))
             continue
 
         if kind == "paragraph":
@@ -908,11 +996,12 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
     reg = layout["regions_mm"]
     content_width = width - left - right
     header_h = reg["header"] if presentation else 0
+    frame_height = height - top - bottom - (header_h + reg["footer"]) * mm
     frame = Frame(
         left,
         bottom + reg["footer"] * mm,
         content_width,
-        height - top - bottom - (header_h + reg["footer"]) * mm,
+        frame_height,
         leftPadding=0,
         rightPadding=0,
         topPadding=0,
@@ -948,7 +1037,7 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
         title=doc_title,
     )
     doc.addPageTemplates(PageTemplate(id=mode, frames=[frame], onPage=chrome))
-    story = blocks_to_flowables(meta, blocks, tokens, style, content_width, mode)
+    story = blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode)
     doc.build(story)
 
     count = len(PdfReader(str(output_path)).pages)
