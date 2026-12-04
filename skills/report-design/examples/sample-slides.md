@@ -1,7 +1,7 @@
 ---
 eyebrow: EDITORIAL SLIDES | 16:9 MARKDOWN + TTL | DEMO ONLY
 title: 마크다운 기반 16:9 발표 슬라이드
-subtitle: 구분선(---)으로 슬라이드를 나누고 TTL 스킨으로 1920×1080 PNG까지 한 번에 출력합니다.
+subtitle: 구분선(---)으로 슬라이드를 나누고 {layout, theme}.ttl로 1920×1080 PNG까지 한 번에 출력합니다.
 footer_left: REPORT-DESIGN SLIDES DEMO · 가상 데이터
 footer_right: 2099.12.31
 ---

@@ -833,7 +833,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, mode):
             for r_idx in range(0, len(items), 2):
                 pair = []
                 for sub in items[r_idx : r_idx + 2]:
-                    mark = "&#9745; " if sub[0] else "&#9633; "
+                    mark = f'<font name="DS-Bold" color="{c["accent"]}">&#10003;</font> ' if sub[0] else "&#9633; "
                     pair.append(Paragraph(mark + inline_md(sub[1], c["primary"]), style["small"]))
                 if len(pair) == 1:
                     pair.append(Paragraph("", style["small"]))
@@ -925,7 +925,7 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
     def chrome(canvas, doc):
         canvas.saveState()
         c = tokens["color"]
-        if presentation:
+        if presentation and doc.page > 1:
             canvas.setFont("DS-Semibold", 7.4)
             canvas.setFillColor(_hex(c["muted"]))
             canvas.drawString(left, height - top + 3.5 * mm, doc_title)
