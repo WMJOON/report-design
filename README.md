@@ -48,7 +48,7 @@ DDS (.ttl) ─▶ render.py ─▶ Markdown (.md) [또는 일반 Obsidian .md]
   - `assets/layout/slide.ttl` (고정): 16:9 캔버스·여백 + 전용 표지(`Cover 32pt`) + 고정 리딩 라인 본문 헤드라인(`SlideHeadline 20.5pt > Subhead 12.5pt`), 모든 슬라이드에 헤드라인 1개 필수 강제
   - `assets/theme/{editorial,corporate}.ttl` (커스터마이징): `rd:fontFamily`와 문서·다이어그램 컬러 팔레트만 선언 (`scripts/ttl_loader.py`가 WCAG 대비비 검증 및 테마 내 타이포 혼입 차단)
 - **Markdown 직접 렌더링 + DDS 호환 (`scripts/render_md.py`)**:
-  - 일반 Markdown, Obsidian 콜아웃(`> [!decision|hypothesis|important]`)·위키링크·`- [ ]` 체크리스트, 자동 비율 표, `---` 페이지/슬라이드 구분 지원
+  - 일반 Markdown, Obsidian 콜아웃(`> [!decision|hypothesis|important]`)·위키링크·`- [ ]` 체크리스트, 자동 비율 표 지원. `---`는 문서에서 가로 구분선, 슬라이드에서 슬라이드 구분이며, 문서의 쪽 나눔은 `<!-- pagebreak -->`로 표기
   - `document-design-system`(DDS)의 `<!-- dds {"semantic": [...]} -->` 주석을 숨김 처리하면서 `Decision`→결정문 배지, `Assumption`/`Claim`→가설 박스, `Policy`/`Constraint`/`Risk`/`Rationale`→콜아웃으로 자동 승격
 
 ## 설치

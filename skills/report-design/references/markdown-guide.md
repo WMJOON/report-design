@@ -41,7 +41,8 @@ footer_right: 2099.12.31
 | Markdown syntax | Rendered visual |
 |---|---|
 | `## EYEBROW :: 제목` or `<!-- eyebrow: ... -->` + `## 제목` | Accent eyebrow + H2 (Document) or SlideHeadline (Slide) |
-| `---` | Explicit page break (Document) or slide break (Slide) |
+| `---` | Thin horizontal rule (Document) or slide break (Slide) |
+| `<!-- pagebreak -->` | Explicit page break (Document; also accepted in Slide) |
 | `> [!decision] 제목` | Dark-navy left badge box |
 | `> [!hypothesis] 제목` | Accent-bordered tinted proposition box |
 | `> [!important\|note\|tip] 제목` or `> ...` | Accent left-rule callout |

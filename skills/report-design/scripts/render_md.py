@@ -26,6 +26,7 @@ from reportlab.platypus import (
     BaseDocTemplate,
     Flowable,
     Frame,
+    HRFlowable,
     Image as RLImage,
     KeepTogether,
     PageBreak,
@@ -137,6 +138,8 @@ def inline_md(text, accent_hex=None):
         return f"\x00CODE{len(code_spans) - 1}\x00"
 
     text = re.sub(r"`([^`]+)`", _stash_code, text)
+    # Template placeholders such as `<!-- 단계명 -->` are authoring notes, not content.
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S).strip()
     text = escape(text)
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
     text = re.sub(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)", r"<i>\1</i>", text)
@@ -579,12 +582,27 @@ def parse_markdown(md_text, mode):
             i += 1
             continue
 
+        if re.match(r"^\s*<!--\s*pagebreak\s*-->\s*$", line, re.I):
+            blocks.append({"kind": "pagebreak"})
+            pending_dds = None
+            i += 1
+            continue
+
         if re.match(r"^\s*<!--.*-->\s*$", line):
             i += 1
             continue
 
+        if re.match(r"^\s*<!--", line) and "-->" not in line:
+            # Multi-line HTML comment: skip through the closing marker.
+            while i < len(lines) and "-->" not in lines[i]:
+                i += 1
+            i += 1
+            continue
+
         if re.fullmatch(r"---+", stripped):
-            blocks.append({"kind": "pagebreak"})
+            # Slides: `---` separates slides. Documents: a thematic break (rule);
+            # use `<!-- pagebreak -->` for an explicit page break.
+            blocks.append({"kind": "pagebreak" if mode == "slide" else "rule"})
             pending_dds = None
             i += 1
             continue
@@ -829,6 +847,38 @@ def _smart_col_widths(columns, rows, total_w):
     return [w * scale for w in clamped]
 
 
+def _keep_with_next(flowable):
+    """Mark a heading (and its trailing spacer) so it never ends a page without the following block."""
+    flowable._rd_heading = True
+    return flowable
+
+
+def _glue_headings(story):
+    """Merge each run of heading flowables with the next block into one KeepTogether.
+
+    ReportLab's keepWithNext cannot chain KeepTogether containers (_ktAllow rejects them),
+    so a heading followed by a diagram would otherwise be stranded at the bottom of a page.
+    """
+    out = []
+    i, n = 0, len(story)
+    while i < n:
+        f = story[i]
+        if not getattr(f, "_rd_heading", False):
+            out.append(f)
+            i += 1
+            continue
+        group = []
+        while i < n and getattr(story[i], "_rd_heading", False):
+            group.extend(story[i]._content if isinstance(story[i], KeepTogether) else [story[i]])
+            i += 1
+        if i < n and not isinstance(story[i], PageBreak):
+            nxt = story[i]
+            group.extend(nxt._content if isinstance(nxt, KeepTogether) else [nxt])
+            i += 1
+        out.append(KeepTogether(group))
+    return out
+
+
 def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=None):
     c = tokens["color"]
     presentation = mode == "slide"
@@ -880,16 +930,20 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                     if blk.get("eyebrow"):
                         h_flow.append(Paragraph(inline_md(blk["eyebrow"]), style["eyebrow"]))
                     h_flow.append(Paragraph(inline_md(blk["text"]), style["subhead"]))
-                    story.append(KeepTogether(h_flow))
-                    story.append(Spacer(1, gap * 0.35))
+                    story.append(_keep_with_next(KeepTogether(h_flow)))
+                    story.append(_keep_with_next(Spacer(1, gap * 0.35)))
             else:
                 h_flow = []
                 if blk.get("eyebrow"):
                     h_flow.append(Paragraph(inline_md(blk["eyebrow"]), style["eyebrow"]))
                 st_key = {1: "h1", 2: "h2", 3: "h3", 4: "h4"}.get(blk["level"], "h4")
                 h_flow.append(Paragraph(inline_md(blk["text"]), style[st_key]))
-                story.append(KeepTogether(h_flow))
-                story.append(Spacer(1, gap * 0.3))
+                story.append(_keep_with_next(KeepTogether(h_flow)))
+                story.append(_keep_with_next(Spacer(1, gap * 0.3)))
+            continue
+
+        if kind == "rule":
+            story.append(HRFlowable(width="100%", thickness=0.6, color=_hex(c["border"]), spaceBefore=gap * 0.4, spaceAfter=gap * 0.9))
             continue
 
         if kind == "paragraph":
@@ -999,16 +1053,17 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
 
         if kind == "checklist":
             items = blk["items"]
+            ncol = 1 if len(items) == 1 else 2
             rows = []
-            for r_idx in range(0, len(items), 2):
+            for r_idx in range(0, len(items), ncol):
                 pair = []
-                for sub in items[r_idx : r_idx + 2]:
+                for sub in items[r_idx : r_idx + ncol]:
                     mark = f'<font name="DS-Bold" color="{c["accent"]}">&#10003;</font> ' if sub[0] else "&#9633; "
                     pair.append(Paragraph(mark + inline_md(sub[1], c["primary"]), style["small"]))
-                if len(pair) == 1:
+                if len(pair) < ncol:
                     pair.append(Paragraph("", style["small"]))
                 rows.append(pair)
-            tbl = Table(rows, colWidths=[content_width * 0.5, content_width * 0.5])
+            tbl = Table(rows, colWidths=[content_width / ncol] * ncol)
             tbl.setStyle(TableStyle([
                 ("BACKGROUND", (0, 0), (-1, -1), _hex(c["surface"])),
                 ("GRID", (0, 0), (-1, -1), tokens["border_width"], _hex(c["border"])),
@@ -1060,6 +1115,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 row_cells.append(st)
                 row_widths.append(cw)
             grid = Table([row_cells], colWidths=row_widths, hAlign="LEFT")
+            grid._rd_stacks = [stacks]
             grid.setStyle(TableStyle([
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 0),
@@ -1088,6 +1144,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 [stacks[2], "", stacks[3]],
             ]
             grid = Table(rows, colWidths=[cw, eff_gap, cw], hAlign="LEFT")
+            grid._rd_stacks = [[stacks[0], stacks[1]], [stacks[2], stacks[3]]]
             grid.setStyle(TableStyle([
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 0),
@@ -1138,6 +1195,9 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
     return story
 
 
+TEXT_CARD_MAX_GROWTH = 1.35  # text-only cards grow to at most 135% of their natural height
+
+
 def _expand_slides_to_fill(story, content_width, frame_height):
     """Expand primary diagram or multi-column/2x2 grid on each content slide to fill available height."""
     slides = [[]]
@@ -1173,7 +1233,8 @@ def _expand_slides_to_fill(story, content_width, frame_height):
                 for c in f._content:
                     if isinstance(c, DiagramFlowable):
                         diagrams.append((c, c.wrap(content_width, frame_height)[1]))
-            elif isinstance(f, Table) and any(isinstance(cell, FlowableStack) for row in f._cellvalues for cell in row):
+            elif isinstance(f, Table) and getattr(f, "_rd_stacks", None):
+                # ReportLab rewrites cell values into lists on wrap(); use the refs kept at build time.
                 grids.append((f, fh))
 
         avail_body_h = frame_height - header_h - 16.0
@@ -1186,13 +1247,18 @@ def _expand_slides_to_fill(story, content_width, frame_height):
             diag.target_height = dh + extra
         elif grids:
             tbl, _ = grids[0]
-            nrows = len(tbl._cellvalues)
+            nrows = len(tbl._rd_stacks)
             per_row = extra / nrows
-            for row in tbl._cellvalues:
-                stacks = [c for c in row if isinstance(c, FlowableStack)]
+            for row in tbl._rd_stacks:
+                stacks = [c for c in row if isinstance(c, FlowableStack) and (c.boxed or c.children)]
                 if not stacks:
                     continue
-                row_h = max(st.height for st in stacks) + per_row
+                natural_h = max(st.height for st in stacks)
+                row_h = natural_h + per_row
+                has_diagram = any(isinstance(ch, DiagramFlowable) for st in stacks for ch in st.children)
+                if not has_diagram:
+                    # Text-only cards: cap growth so sparse cards do not look hollow.
+                    row_h = min(row_h, natural_h * TEXT_CARD_MAX_GROWTH)
                 for st in stacks:
                     st.min_height = row_h
                     for child in st.children:
@@ -1272,6 +1338,8 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
     story = blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=md_path.parent)
     if presentation:
         _expand_slides_to_fill(story, content_width, frame_height)
+    else:
+        story = _glue_headings(story)
     doc.build(story)
 
     count = len(PdfReader(str(output_path)).pages)

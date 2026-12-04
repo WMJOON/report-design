@@ -30,7 +30,7 @@ eyebrow: STAGE PROGRESSION · 가상 운영 체계의 4단계 전개
 <!-- dds {"id": "dec-goal", "semantic": ["Decision"], "presentation": "decision"} -->
 DDS에서 렌더링된 `<!-- dds {...} -->` 시맨틱 주석이 포함된 마크다운도 별도 전처리 없이 결정문·가설·정책 박스로 자동 변환됩니다.
 
----
+<!-- pagebreak -->
 
 ## SECTION 01 | BOUNDARY & HANDOFF :: 경계 분리와 단계별 자산 조건
 
@@ -64,7 +64,7 @@ foundation: 최소 공통 레이어 (맞춰야 할 2가지) | 1) 표준 저장 �
 - [ ] 앞 단계의 출력 형식이 다음 단계 입력 규약과 일치하는가?
 - [ ] 테마 TTL의 WCAG 대비비 검증을 통과했는가?
 
----
+<!-- pagebreak -->
 
 ## SECTION 02 | PIPELINE, LAYERS & CYCLE :: 파이프라인과 계층·순환 구조
 
