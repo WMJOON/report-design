@@ -52,7 +52,13 @@ WIDESCREEN = (13.333 * 72, 7.5 * 72)
 
 DDS_DECISION_SEMANTICS = {"Decision"}
 DDS_HYPOTHESIS_SEMANTICS = {"Assumption", "Claim", "Hypothesis", "DecisionQuestion"}
-DDS_CALLOUT_SEMANTICS = {"Policy", "Constraint", "Risk", "Rationale", "Critique", "UnresolvedIssue", "Requirement"}
+DDS_CALLOUT_SEMANTICS = {"Policy", "Constraint", "Risk", "Rationale", "Critique", "UnresolvedIssue", "Requirement", "Problem"}
+# Korean box labels for promoted DDS semantics (unknown names fall back to the semantic name).
+DDS_SEMANTIC_LABELS = {
+    "Assumption": "가정", "Claim": "주장", "Hypothesis": "가설", "DecisionQuestion": "결정 질문",
+    "Policy": "정책", "Constraint": "제약", "Risk": "리스크", "Rationale": "근거", "Critique": "비평",
+    "UnresolvedIssue": "미결", "Requirement": "요구사항", "Problem": "문제",
+}
 
 
 def parse_args():
@@ -804,16 +810,17 @@ def parse_markdown(md_text, mode):
         para_text = " ".join(p_lines)
 
         if pending_dds:
-            sems = set(pending_dds.get("semantic", []) or [])
-            pres = str(pending_dds.get("presentation", "")).lower()
+            # DDS render.py writes the compact keys "sem" / "p"; older notes use "semantic" / "presentation".
+            sems = set(pending_dds.get("semantic", pending_dds.get("sem", [])) or [])
+            pres = str(pending_dds.get("presentation", pending_dds.get("p", "")) or "").lower()
             if sems & DDS_DECISION_SEMANTICS or pres == "decision":
                 blocks.append({"kind": "decision", "label": "결정", "body": para_text})
             elif sems & DDS_HYPOTHESIS_SEMANTICS:
                 lbl = next(iter(sems & DDS_HYPOTHESIS_SEMANTICS))
-                blocks.append({"kind": "hypothesis", "label": lbl, "body": para_text})
+                blocks.append({"kind": "hypothesis", "label": DDS_SEMANTIC_LABELS.get(lbl, lbl), "body": para_text})
             elif sems & DDS_CALLOUT_SEMANTICS or pres == "callout":
                 lbl = next(iter(sems & DDS_CALLOUT_SEMANTICS), "참고")
-                blocks.append({"kind": "callout", "label": lbl, "body": para_text})
+                blocks.append({"kind": "callout", "label": DDS_SEMANTIC_LABELS.get(lbl, lbl), "body": para_text})
             else:
                 blocks.append({"kind": "paragraph", "text": para_text})
             pending_dds = None
