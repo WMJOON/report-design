@@ -45,6 +45,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 from ttl_loader import load_design_system
+from svg_diagrams import SVG_DIAGRAM_VARIANTS, build_svg_diagram
 
 
 WIDESCREEN = (13.333 * 72, 7.5 * 72)
@@ -659,10 +660,12 @@ def parse_markdown(md_text, mode):
             if i < len(lines):
                 i += 1
             content = "\n".join(fence_lines)
-            dm = re.match(rf"^diagram\s+({'|'.join(sorted(DIAGRAM_VARIANTS))})\b", info, re.I)
+            dm = re.match(rf"^diagram\s+({'|'.join(sorted(DIAGRAM_VARIANTS | SVG_DIAGRAM_VARIANTS))})\b", info, re.I)
             cm = re.match(r"^columns\s+([23])\b", info, re.I)
             gm = re.match(r"^grid\s+2x2\b", info, re.I)
-            if dm:
+            if dm and dm.group(1).lower() in SVG_DIAGRAM_VARIANTS:
+                blocks.append({"kind": "svgdiagram", "variant": dm.group(1).lower(), "content": content})
+            elif dm:
                 blocks.append({"kind": "diagram", "data": parse_diagram_block(dm.group(1).lower(), content, mode)})
             elif cm:
                 cols = [c.strip() for c in re.split(r"^\s*\|\|\|\s*$", content, flags=re.M) if c.strip()]
@@ -1677,6 +1680,29 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 sub_key = "subhead" if presentation else "h3"
                 items.append(Paragraph(inline_md(ddata["title"]), style[sub_key]))
             items.append(DiagramFlowable(ddata, tokens, presentation=presentation))
+            story.append(KeepTogether(items))
+            story.append(Spacer(1, gap))
+            continue
+
+        if kind == "svgdiagram":
+            # architecture / schema: drawn as SVG in points at the content width, then embedded as vector.
+            import tempfile
+            svg_text, caption = build_svg_diagram(blk["variant"], blk["content"], content_width,
+                                                  tokens["diagram_palette"], presentation=presentation)
+            with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as tf:
+                tf.write(svg_text)
+                svg_path = Path(tf.name)
+            try:
+                drawing = _load_svg_drawing(svg_path)
+            finally:
+                svg_path.unlink(missing_ok=True)
+            max_h = (frame_height * 0.78) if presentation else (frame_height * 0.9)
+            # svglib reads unitless SVG sizes as px (x0.75); scale back so 1 SVG unit = 1pt at the text width.
+            scale = min(content_width / drawing.width, max_h / drawing.height)
+            items = [SvgFlowable(drawing, drawing.width * scale, drawing.height * scale)]
+            if caption:
+                items.append(Spacer(1, 4))
+                items.append(Paragraph(inline_md(caption), style["metric_caption"]))
             story.append(KeepTogether(items))
             story.append(Spacer(1, gap))
             continue

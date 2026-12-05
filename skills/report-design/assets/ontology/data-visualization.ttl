@@ -101,11 +101,18 @@ dv:Compare a dv:StructuralDiagram ;
 dv:Architecture a dv:StructuralDiagram ;
     skos:prefLabel "System Architecture"@en , "시스템 아키텍처"@ko ;
     dv:fenceKeyword "architecture" ;
-    dv:renderEngine "diagram-design" ;
-    dv:diagramDesignRef "references/type-architecture.md" ;
+    dv:renderEngine "native" ;
     dv:maxAccents 2 ;
     dv:recommendedMaxItems 9 ;
-    dv:whenToUse "Source -> Core -> Store/Consumer system topology; render with diagram-design and embed via ![alt](png)."@en .
+    dv:whenToUse "Current-state system map: zones spanning grid columns, nodes at col,row, labeled orthogonal connectors (diagram-design architecture style), drawn as SVG at body-size text."@en .
+
+dv:Schema a dv:StructuralDiagram ;
+    skos:prefLabel "Schema Map"@en , "스키마 도식"@ko ;
+    dv:fenceKeyword "schema" ;
+    dv:renderEngine "native" ;
+    dv:maxAccents 2 ;
+    dv:recommendedMaxItems 6 ;
+    dv:whenToUse "Tables or ontology classes as cards with field rows and constraint chips (PK, FK, NN), joined by labeled relation arrows (diagram-design db-schema style)."@en .
 
 # 2. Matrix, Hierarchy & Set Diagrams ----------------------------------------
 

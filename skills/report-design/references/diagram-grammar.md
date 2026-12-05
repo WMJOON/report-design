@@ -25,6 +25,8 @@ Native ReportLab vector diagrams styled after [cathrynlavery/diagram-design](htt
 | Narrowing conversion stages | ```` ```diagram funnel ```` | 3–6 / 3–4 levels |
 | Foundation-to-apex levels | ```` ```diagram pyramid ```` | 3–5 / 3–4 levels |
 | Overlap of 2–3 domains | ```` ```diagram venn ```` | 2–3 sets |
+| Current-state system map, zones and flows | ```` ```diagram architecture ```` | ≤4 columns |
+| Tables/entities with fields and relations | ```` ```diagram schema ```` | ≤3 columns |
 | Compare amounts across categories; signed change; a change split into 2–3 components | ```` ```diagram bar ```` | 2–12 / 2–7 rows, 1–3 series |
 | One value per row at 2–4 points in time (share, rate) | ```` ```diagram dot ```` | 2–12 / 2–7 rows, 2–4 series |
 
@@ -246,6 +248,63 @@ unit: %
 ````
 
 When a chart and a table show the same numbers in one section, put the chart first and the table under it: the reader sees the shape, then checks exact values. Charts use only theme colors and never one color per category; if you need more than 3 stacked components, use a table. Example: `examples/sample-charts.md`.
+
+### 16. `architecture` (current-state system map)
+
+Grouped zones, nodes and labeled orthogonal connectors, like a diagram-design architecture or IT current-state chart. Nodes sit on a grid (`열,행`, starting at `1,1`); zones span columns.
+
+```diagram architecture
+eyebrow: CURRENT STATE · 주문 처리 구조
+caption: 주문 요청이 API를 거쳐 처리 영역과 외부 시스템으로 이어진다
+- group 처리 영역 | 2 *
+- group 외부 시스템 | 3
+- 고객 앱 | 주문 요청 | 1,1
+- 주문 API | 요청 검증·라우팅 | 2,1 *
+- 결제 처리 | 승인·취소 | 2,2
+- 재고 시스템 | 재고 확인 | 3,1
+- 배송 시스템 | 출고 접수 | 3,2
+- 고객 앱 > 주문 API | 주문 *
+- 주문 API > 재고 시스템 | 조회
+- 주문 API > 결제 처리 | 결제
+- 결제 처리 > 배송 시스템 | 출고
+- 결제 처리 > 고객 앱 | 결과 ~dashed
+```
+
+- Node: `- 제목 | 설명(선택) | 열,행` — the title names the node for edges, so titles must be unique. A trailing `*` makes it focal.
+- Zone: `- group 라벨 | 시작열-끝열` (or one column `| 2`). `*` tints the zone with the accent.
+- Edge: `- 출발 > 도착 | 라벨(선택)`. `*` draws it in the accent, `~dashed` dashes it (a return path).
+- Edges leave a box side and bend in the gutter between columns; several edges on one side spread out. Boxes in the same row join with a straight line.
+- Text is set in points: node title ≈ body size, description and labels ≈ small size, so the picture reads with the surrounding text. A description wraps to at most 2 lines; a title that does not fit one line stops the render. Up to 4 columns fit A4 comfortably.
+
+### 17. `schema` (DB / ontology schema)
+
+Entity or table cards with field rows and constraint chips, joined by labeled relation arrows, like the diagram-design db-schema.
+
+```diagram schema
+eyebrow: SCHEMA · 주문 데이터 구조
+frame: 정본 TTL · SHACL 검증
+legend: 테이블 | 정본 범위 | 제약 | 참조 | 삭제가 전파되는 참조
+- table 고객 | public | 1,1
+  - id | PK | uuid
+  - email | UQ | text
+- table 주문 | public | 2,1 *
+  - id | PK | uuid
+  - customer_id | FK | uuid
+  - status | NN | text
+  - + 인덱스 2개
+- table 주문 품목 | public | 2,2
+  - order_id | FK | uuid
+  - qty | NN | integer
+- 주문 > 고객 | 고객 참조
+- 주문 품목 > 주문 | 삭제 전파 *
+```
+
+- Table: `- table 이름 | 표지(선택) | 열,행`; the badge (for example a layer or schema name) sits in the header. `*` marks the focal table.
+- Field row (indented): `- 이름 | 칩 | 값` (chip optional: `- 이름 | 값`). Chips are free text such as `PK`, `FK`, `NN`, `UQ`, `MAP`. A `FK` chip in the focal table takes the accent.
+- Footer row (indented): `- + 75개 조합` (counts, "+ 3 more columns").
+- Edge: `- 출발 > 도착 | 라벨`, with `*` / `~dashed` as in `architecture`.
+- `frame: 라벨` draws a dashed scope box around all tables. `legend: true` adds a legend; `legend: a | b | c | d | e` renames its five items (card, frame, chip, relation, accent relation).
+- A value that does not fit next to its chip stops the render with the offending line.
 
 ## 16:9 Slide Mode (`--layout slide`)
 
