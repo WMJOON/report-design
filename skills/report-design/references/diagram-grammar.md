@@ -245,7 +245,7 @@ unit: %
 ```
 ````
 
-Charts use only theme colors and never one color per category; if you need more than 3 stacked components, use a table. Example: `examples/sample-charts.md`.
+When a chart and a table show the same numbers in one section, put the chart first and the table under it: the reader sees the shape, then checks exact values. Charts use only theme colors and never one color per category; if you need more than 3 stacked components, use a table. Example: `examples/sample-charts.md`.
 
 ## 16:9 Slide Mode (`--layout slide`)
 

@@ -67,6 +67,9 @@ def parse_args():
                    help="Snap table column lines to N equal grid cells across the text width (0 = off)")
     p.add_argument("--table-merge", choices=["auto", "off"], default="off",
                    help="auto: merge leading blank table cells into the cell above (row span); off: keep every cell")
+    p.add_argument("--section-break", choices=["off", "h2", "h3"], default=None,
+                   help="Document layouts: start a new page before every heading at this level or above, except the first "
+                        "(h2 = each # / ## section; h3 also breaks at ###). Overrides frontmatter 'section_break'. Default off")
     p.add_argument("--export-png-dir", type=Path, help="Optional directory for per-page PNG export")
     p.add_argument("--png-dpi", type=int, default=144, help="PNG DPI (144 = exact 1920x1080 for 16:9 slides)")
     return p.parse_args()
@@ -866,6 +869,26 @@ def validate_structure(meta, blocks, mode):
 
 
 TABLE_MERGE = False
+SECTION_BREAK = None  # None = take frontmatter 'section_break' (default off); "off" | "h2" | "h3"
+
+
+def apply_section_breaks(blocks, level):
+    """Insert a pagebreak block before each heading of level <= `level`, except the first one.
+
+    A thematic rule (`---`) right before such a heading is dropped (the new page already separates),
+    and an explicit `<!-- pagebreak -->` already there is not doubled.
+    """
+    out, seen = [], False
+    for blk in blocks:
+        if blk["kind"] == "heading" and blk["level"] <= level:
+            if seen:
+                while out and out[-1]["kind"] == "rule":
+                    out.pop()
+                if not out or out[-1]["kind"] != "pagebreak":
+                    out.append({"kind": "pagebreak"})
+            seen = True
+        out.append(blk)
+    return out
 SPAN_MAX_ROWS = 6  # a merged block never spans more rows than this
 
 
@@ -1772,6 +1795,11 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
     md_text = md_path.read_text(encoding="utf-8")
     meta, blocks = parse_markdown(md_text, mode)
     validate_structure(meta, blocks, mode)
+    section_break = SECTION_BREAK or str(meta.get("section_break", "off")).strip().lower()
+    if section_break not in {"off", "h2", "h3"}:
+        raise ValueError(f"frontmatter section_break: expected off, h2 or h3 (got '{section_break}')")
+    if section_break != "off" and not presentation:  # slides already break at every `---`
+        blocks = apply_section_breaks(blocks, int(section_break[1]))
 
     doc_title = meta.get("title")
     if not doc_title:
@@ -1862,6 +1890,8 @@ def main():
     TABLE_GRID = a.table_grid
     global TABLE_ALIGN
     TABLE_ALIGN = a.table_align == "section"
+    global SECTION_BREAK
+    SECTION_BREAK = a.section_break
     render_markdown_pdf(
         a.input,
         a.layout,

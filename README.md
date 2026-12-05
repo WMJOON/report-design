@@ -103,6 +103,8 @@ uv run --with reportlab --with pypdf --with rdflib python3 skills/report-design/
 - `#####`·`######`는 H4 모양으로 나옵니다.
 - 표 칸 안에서 줄을 바꾸려면 `<br>`을 씁니다.
 - `---`는 얇은 가로 구분선이 됩니다. 쪽을 넘기고 싶으면 `<!-- pagebreak -->`를 씁니다.
+- 섹션마다 새 쪽에서 시작하려면 `--section-break h2`(또는 frontmatter `section_break: h2`)를 씁니다. 첫 섹션을 뺀 모든 `#`/`##` 앞에서 쪽을 넘기고, `h3`이면 `###`에서도 넘깁니다. A4 문서에만 적용됩니다.
+- 같은 수치를 차트와 표로 함께 보일 때는 차트를 위에, 표를 아래에 둡니다.
 - 제목이 쪽 맨 아래에 혼자 남지 않도록, 제목은 항상 다음 내용과 함께 넘어갑니다.
 
 ### 가로 문서와 표 옵션 (v0.4.0)
@@ -210,6 +212,7 @@ center: 지속 자산화
 | `--font-dir` | Noto Sans KR 글꼴이 있는 폴더 | `~/Library/Fonts` |
 | `--export-png-dir` | 쪽마다 PNG를 저장할 폴더 (`pdftoppm` 필요) | 없음 |
 | `--png-dpi` | PNG 해상도. 144이면 슬라이드가 정확히 `1920×1080` | `144` |
+| `--section-break` | `h2`: 첫 섹션 뒤 `#`/`##`마다 새 쪽, `h3`: `###`에서도 새 쪽 (A4 문서만, frontmatter `section_break`보다 우선) | `off` |
 | `--expect-pages` | 기대하는 쪽 수. 다르면 PDF를 지우고 오류를 냅니다 | 없음 |
 
 ## 문제가 생기면
