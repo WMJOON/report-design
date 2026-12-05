@@ -30,6 +30,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfbase.pdfmetrics import registerFontFamily
+from reportlab.platypus.flowables import PageBreakIfNotEmpty, KeepInFrame as _KeepInFrame
 from reportlab.platypus import (
     BaseDocTemplate,
     Flowable,
@@ -69,6 +70,7 @@ def parse_args():
     p.add_argument("--theme", default="editorial", help="Theme name ('editorial'|'corporate') or path to theme .ttl")
     p.add_argument("--font-dir", default=Path.home() / "Library/Fonts", type=Path)
     p.add_argument("--expect-pages", type=int)
+    p.add_argument("--allow-blank-pages", action="store_true", help="빈(고아) 페이지 검사를 끈다")
     p.add_argument("--table-align", choices=["section", "off"], default="off",
                    help="section: tables with the same header labels in one H1/H2 section share column widths; off: size each table alone")
     p.add_argument("--table-grid", type=int, default=0,
@@ -1016,6 +1018,7 @@ def _leading_blank_spans(rows):
 
 
 TABLE_ALIGN = False
+ALLOW_BLANK_PAGES = False
 ALIGN_TOLERANCE = 0.12  # max per-column width-share gap for tables to count as alike
 
 
@@ -1509,7 +1512,8 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             continue
 
         if kind == "pagebreak":
-            story.append(PageBreak())
+            # 이미 새 페이지 맨 위라면 넘기지 않는다(꽉 찬 페이지 뒤의 빈 페이지 방지).
+            story.append(PageBreakIfNotEmpty())
             slide_index += 1
             continue
 
@@ -1903,6 +1907,42 @@ def _expand_slides_to_fill(story, content_width, frame_height, text_card_max_gro
                             child.target_height = row_h
 
 
+def _fit_slides(story, content_width, frame_height):
+    """Keep every slide on one page: a body taller than the frame is scaled down (shrink) instead of spilling."""
+    slides, cur = [], []
+    for f in story:
+        if isinstance(f, PageBreak):
+            slides.append((cur, f))
+            cur = []
+        else:
+            cur.append(f)
+    slides.append((cur, None))
+    out = []
+    for n, (flows, brk) in enumerate(slides, 1):
+        if flows and isinstance(flows[0], SlideHeaderFlowable):
+            header, body = flows[0], flows[1:]
+            while body and isinstance(body[-1], Spacer):
+                body.pop()
+            _, hh = header.wrap(content_width, frame_height)
+            avail = frame_height - hh - header.getSpaceAfter() - 2.0
+            need = 0.0
+            for f in body:
+                for c in (f._content if isinstance(f, KeepTogether) else [f]):
+                    _, fh = c.wrap(content_width, frame_height)
+                    need += c.getSpaceBefore() + fh + c.getSpaceAfter()
+            if body and need > avail:
+                print(f"[report-design] slide {n}: body {need:.0f}pt > {avail:.0f}pt, scaled to {avail / need:.0%}",
+                      file=sys.stderr)
+                flat = [c for f in body for c in (f._content if isinstance(f, KeepTogether) else [f])]
+                flows = [header, _KeepInFrame(content_width, avail, flat, mode="shrink")]
+            else:
+                flows = [header] + body
+        out.extend(flows)
+        if brk is not None:
+            out.append(brk)
+    return out
+
+
 def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir, expect_pages=None, export_png_dir=None, png_dpi=144):
     tokens, layout = load_design_system(layout_spec, theme_spec)
     mode = layout["mode"]
@@ -1982,11 +2022,27 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
     story = blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=md_path.parent)
     if presentation:
         _expand_slides_to_fill(story, content_width, frame_height, tokens["growth"]["text_card"])
+        story = _fit_slides(story, content_width, frame_height)
     else:
         story = _keep_sections(_glue_headings(story), frame.height - frame.topPadding - frame.bottomPadding)
     doc.build(story)
 
-    count = len(PdfReader(str(output_path)).pages)
+    reader = PdfReader(str(output_path))
+    count = len(reader.pages)
+    chrome_txt = {doc_title, footer_left, str(footer_right or "")}
+    orphans = []
+    for i, pg in enumerate(reader.pages, 1):
+        txt = pg.extract_text() or ""
+        for t in chrome_txt:
+            if t:
+                txt = txt.replace(t, "")
+        txt = re.sub(r"[|\s\d]", "", txt)
+        if not txt and not pg.get("/Resources", {}).get("/XObject"):
+            orphans.append(i)
+    if orphans and not ALLOW_BLANK_PAGES:
+        output_path.unlink(missing_ok=True)
+        raise RuntimeError(f"Blank (orphan) pages {orphans}: content overflowed or a page break landed on a full page. "
+                           "Shorten the preceding slide/section or pass --allow-blank-pages.")
     if expect_pages is not None and count != expect_pages:
         output_path.unlink(missing_ok=True)
         raise RuntimeError(f"Expected {expect_pages} pages, got {count}.")
@@ -2008,8 +2064,9 @@ def main():
     if a.table_grid != 0 and not 2 <= a.table_grid <= 24:
         raise SystemExit("--table-grid must be 0 (off) or 2..24")
     TABLE_GRID = a.table_grid
-    global TABLE_ALIGN
+    global TABLE_ALIGN, ALLOW_BLANK_PAGES
     TABLE_ALIGN = a.table_align == "section"
+    ALLOW_BLANK_PAGES = a.allow_blank_pages
     global SECTION_BREAK
     SECTION_BREAK = a.section_break
     render_markdown_pdf(
