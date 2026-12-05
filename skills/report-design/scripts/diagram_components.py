@@ -304,8 +304,8 @@ def _diagram_styles(dp, presentation):
         return ParagraphStyle(
             name,
             fontName=font,
-            fontSize=size * scale,
-            leading=leading * scale,
+            fontSize=size * scale * 1.08,
+            leading=leading * scale * 1.1,
             textColor=_hex(color),
             wordWrap="CJK",
             alignment=align,
@@ -348,7 +348,10 @@ def _para(text, style):
 
 def _draw_arrow(canvas, x1, y1, x2, y2, color_hex, head_len=4.6, head_w=2.6, line_width=0.9):
     """Draw a crisp orthogonal vector arrow with a solid triangular head."""
+    k = _LOOK["arrow_scale"]
+    head_len, head_w, line_width = head_len * 1.3 * k, head_w * 1.35 * k, line_width * 1.45 * k
     canvas.saveState()
+    canvas.setLineCap(1)
     col = _hex(color_hex)
     canvas.setStrokeColor(col)
     canvas.setFillColor(col)
@@ -377,12 +380,54 @@ def _draw_arrow(canvas, x1, y1, x2, y2, color_hex, head_len=4.6, head_w=2.6, lin
     canvas.restoreState()
 
 
-def _draw_box(canvas, x, y, w, h, fill_hex, stroke_hex, stroke_width=0.75):
+# Per-draw look, set by DiagramFlowable.draw(): ink outlines are softened to a
+# blended border, corners are rounded and white cards get a faint drop shadow.
+_LOOK = {"radius": 0.0, "stroke_map": {}, "fill_map": {}, "shadow": None, "white": "#FFFFFF",
+         "accent": None, "accent_tint": None, "arrow_scale": 1.0}
+
+
+def _blend(hex_a, hex_b, t):
+    """Mix two #RRGGBB colors: t=0 gives a, t=1 gives b."""
+    a = [int(hex_a.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)]
+    b = [int(hex_b.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02X}" for x, y in zip(a, b))
+
+
+def _draw_box(canvas, x, y, w, h, fill_hex, stroke_hex, stroke_width=0.75, radius=None):
+    r = _LOOK["radius"] if radius is None else radius
+    r = max(0.0, min(r, w / 2.0, h / 2.0))
+    stroke_hex = _LOOK["stroke_map"].get(str(stroke_hex).upper(), stroke_hex)
+    is_focal = (_LOOK["accent"] and str(stroke_hex).upper() == _LOOK["accent"].upper()
+                and str(fill_hex).upper() == str(_LOOK["accent_tint"]).upper())
+    fill_hex = _LOOK["fill_map"].get(str(fill_hex).upper(), fill_hex)
     canvas.saveState()
+    shadow = _LOOK["shadow"]
+    if shadow and str(fill_hex).upper() == _LOOK["white"].upper() and h > 14:
+        canvas.setFillColor(_hex(shadow))
+        canvas.setFillAlpha(0.55)
+        if r:
+            canvas.roundRect(x + 0.6, y - 1.4, w, h, r, stroke=0, fill=1)
+        else:
+            canvas.rect(x + 0.6, y - 1.4, w, h, stroke=0, fill=1)
+        canvas.setFillAlpha(1)
     canvas.setFillColor(_hex(fill_hex))
     canvas.setStrokeColor(_hex(stroke_hex))
     canvas.setLineWidth(stroke_width)
-    canvas.rect(x, y, w, h, stroke=1, fill=1)
+    if r:
+        canvas.roundRect(x, y, w, h, r, stroke=1, fill=1)
+    else:
+        canvas.rect(x, y, w, h, stroke=1, fill=1)
+    if is_focal and h > 18 and w > 18:
+        # Focal card: a solid accent band along the top edge, clipped to the corners.
+        band = min(3.2, h * 0.08)
+        clip = canvas.beginPath()
+        if r:
+            clip.roundRect(x, y, w, h, r)
+        else:
+            clip.rect(x, y, w, h)
+        canvas.clipPath(clip, stroke=0, fill=0)
+        canvas.setFillColor(_hex(stroke_hex))
+        canvas.rect(x, y + h - band, w, band, stroke=0, fill=1)
     canvas.restoreState()
 
 
@@ -760,7 +805,7 @@ def _ext_styles(dp, presentation):
 
     def ps(name, font, size, leading, color, align=TA_LEFT):
         return ParagraphStyle(
-            name, fontName=font, fontSize=size * scale, leading=leading * scale,
+            name, fontName=font, fontSize=size * scale * 1.08, leading=leading * scale * 1.1,
             textColor=_hex(color), wordWrap="CJK", alignment=align, spaceBefore=0, spaceAfter=0,
         )
 
@@ -788,7 +833,9 @@ def _ext_styles(dp, presentation):
 
 
 def _draw_polygon(canvas, pts, fill_hex, stroke_hex, stroke_width=0.75, fill_alpha=None):
+    stroke_hex = _LOOK["stroke_map"].get(str(stroke_hex).upper(), stroke_hex)
     canvas.saveState()
+    canvas.setLineJoin(1)
     canvas.setFillColor(_hex(fill_hex))
     canvas.setStrokeColor(_hex(stroke_hex))
     canvas.setLineWidth(stroke_width)
@@ -918,7 +965,7 @@ class DiagramFlowable(Flowable):
         nodes = self.data["nodes"]
         connect = self.data.get("connect", True)
         n = len(nodes)
-        arrow_gap = (16.0 if connect else 8.0) * (1.35 if self.presentation else 1.0)
+        arrow_gap = (20.0 if connect else 8.0) * (1.5 if self.presentation else 1.0)
         card_w = (inner_w - arrow_gap * (n - 1)) / n
         c_pad_x = 9.0 if not self.presentation else 13.0
         c_pad_y = 8.5 if not self.presentation else 13.0
@@ -1066,14 +1113,14 @@ class DiagramFlowable(Flowable):
         zones = self.data["zones"]
         connect = self.data.get("connect", True)
         n = len(zones)
-        arrow_gap = (18.0 if connect else 10.0) * (1.35 if self.presentation else 1.0)
+        arrow_gap = (21.0 if connect else 10.0) * (1.5 if self.presentation else 1.0)
         weights = [z.get("width", 1) for z in zones]
         usable_w = inner_w - arrow_gap * (n - 1)
         zone_ws = [usable_w * w / sum(weights) for w in weights]
 
-        z_pad_x = 9.0 if not self.presentation else 13.0
+        z_pad_x = 7.5 if not self.presentation else 12.0
         z_pad_y = 9.0 if not self.presentation else 13.0
-        sub_pad_x = 7.5 if not self.presentation else 10.0
+        sub_pad_x = 6.5 if not self.presentation else 10.0
         sub_pad_y = 6.5 if not self.presentation else 9.0
         sub_gap = 6.5 if not self.presentation else 9.0
 
@@ -1185,7 +1232,7 @@ class DiagramFlowable(Flowable):
     def _measure_pipeline(self, inner_w):
         stages = self.data["stages"]
         n = len(stages)
-        arrow_gap = (11.0 if n >= 6 else 14.0) * (1.35 if self.presentation else 1.0)
+        arrow_gap = (13.0 if n >= 6 else 17.0) * (1.5 if self.presentation else 1.0)
         card_w = (inner_w - arrow_gap * (n - 1)) / n
         pad_x = 6.5 if not self.presentation else 11.0
         pad_y = 7.5 if not self.presentation else 12.0
@@ -2076,7 +2123,18 @@ class DiagramFlowable(Flowable):
         c.saveState()
 
         box_y = lo["cap_h"] + lo["cap_gap"] if lo["cap_p"] else 0.0
-        _draw_box(c, 0, box_y, self.width, lo["box_h"], self.dp["paper"], self.dp["rule"], 0.7)
+        dp = self.dp
+        _LOOK.update({
+            "radius": 6.0 if self.presentation else 4.0,
+            "stroke_map": {dp["ink"].upper(): _blend(dp["ink"], self.white, 0.62)},
+            "fill_map": {dp["paper_2"].upper(): _blend(dp["paper_2"], self.white, 0.45)},
+            "accent": dp["accent"], "accent_tint": dp["accent_tint"],
+            "arrow_scale": 1.45 if self.presentation else 1.0,
+            "shadow": _blend(dp["rule"], self.white, 0.35),
+            "white": self.white,
+        })
+        _draw_box(c, 0, box_y, self.width, lo["box_h"], _blend(dp["paper"], self.white, 0.35),
+                  _blend(dp["rule"], self.white, 0.45), 0.6, radius=8.0 if self.presentation else 6.0)
 
         eyebrow_y = box_y + lo["box_h"] - lo["pad_top"] - lo["eyebrow_h"]
         lo["eyebrow_p"].drawOn(c, lo["pad_x"], eyebrow_y)
@@ -2099,4 +2157,6 @@ class DiagramFlowable(Flowable):
         if lo["cap_p"]:
             lo["cap_p"].drawOn(c, 0, 0)
 
+        _LOOK.update({"radius": 0.0, "stroke_map": {}, "fill_map": {}, "shadow": None,
+                      "accent": None, "accent_tint": None, "arrow_scale": 1.0})
         c.restoreState()
