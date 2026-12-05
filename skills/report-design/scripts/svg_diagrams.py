@@ -157,6 +157,13 @@ class _Svg:
         self.p = palette
         self.s = sizes
         self.out = []
+        self.regions = []  # (x, y, w, h, fill): filled zones a label may sit on
+
+    def bg_at(self, x, y):
+        for rx, ry, rw, rh, fill in reversed(self.regions):
+            if rx <= x <= rx + rw and ry <= y <= ry + rh:
+                return fill
+        return self.p["paper"]
 
     def rect(self, x, y, w, h, fill="none", stroke="none", sw=0.8, rx=0, dash=None):
         d = f' stroke-dasharray="{dash}"' if dash else ""
@@ -169,9 +176,17 @@ class _Svg:
                         f'text-anchor="{anchor}">{escape(t)}</text>')
 
     def label_box(self, x, y, t, size, fill, bold=True):
+        """Edge label on a white-out box in the colour of the area under it."""
         tw = _measure(t, size, bold)
-        self.rect(x - tw / 2 - 2.5, y - size * 0.95, tw + 5, size * 1.35, fill=self.p["paper"])
+        bg = self.bg_at(x, y - size * 0.3)
+        self.rect(x - tw / 2 - 2.5, y - size * 0.95, tw + 5, size * 1.35, fill=bg)
         self.text(x, y, t, size, fill, bold=bold, anchor="middle")
+
+    def line_label(self, x, line_y, t, size, fill, outer, bold=True):
+        """Label sitting on a frame line: erase only the line under it, so neither side gets a notch."""
+        tw = _measure(t, size, bold)
+        self.rect(x - tw / 2 - 3, line_y - 1.2, tw + 6, 2.4, fill=outer)
+        self.text(x, line_y + size * 0.36, t, size, fill, bold=bold, anchor="middle")
 
     def chip(self, x, y, t, color):
         size = self.s["chip"]
@@ -307,16 +322,36 @@ def _draw_edges(svg, routed):
         segs = list(zip(pts, pts[1:]))
         (xa, ya), (xb, yb) = max(segs, key=lambda sg: abs(sg[0][0] - sg[1][0]) + abs(sg[0][1] - sg[1][1]))
         color = p["accent"] if e["focal"] else p["muted"]
+        half = _measure(e["label"], s["label"], e["focal"]) / 2 + 3.5
         if abs(ya - yb) < 0.5:
-            svg.label_box((xa + xb) / 2, ya - 2.2, e["label"], s["label"], color, bold=e["focal"])
+            # slide the label along the segment so its box does not sit on a zone border
+            edges_x = [x for rx, ry, rw, rh, _ in svg.regions if ry <= ya <= ry + rh for x in (rx, rx + rw)]
+            lo, hi = min(xa, xb) + half, max(xa, xb) - half
+            cx = (xa + xb) / 2
+            if lo <= hi:
+                steps = [lo + (hi - lo) * k / 40 for k in range(41)]
+                free = [x for x in steps if all(abs(x - bx) > half for bx in edges_x)]
+                if free:
+                    cx = min(free, key=lambda x: abs(x - (xa + xb) / 2))
+            svg.label_box(cx, ya - 2.2, e["label"], s["label"], color, bold=e["focal"])
         else:
-            svg.label_box(xa, (ya + yb) / 2 + s["label"] * 0.35, e["label"], s["label"], color, bold=e["focal"])
+            edges_y = [y for rx, ry, rw, rh, _ in svg.regions if rx <= xa <= rx + rw for y in (ry, ry + rh)]
+            hh = s["label"] * 0.8
+            lo, hi = min(ya, yb) + hh, max(ya, yb) - hh
+            cy = (ya + yb) / 2
+            if lo <= hi:
+                steps = [lo + (hi - lo) * k / 40 for k in range(41)]
+                free = [y for y in steps if all(abs(y - by) > hh for by in edges_y)]
+                if free:
+                    cy = min(free, key=lambda y: abs(y - (ya + yb) / 2))
+            svg.label_box(xa, cy + s["label"] * 0.35, e["label"], s["label"], color, bold=e["focal"])
 
 
 def _wrap(text, size, limit, max_lines, path):
-    """Break text into at most max_lines lines that fit limit (spaces first, then any character)."""
+    """Break text into at most max_lines lines that fit limit (after spaces, '·' or ',', then any character)."""
     lines, cur = [], ""
-    tokens = re.findall(r"\S+\s*", text)
+    tokens = re.findall(r"[^\s·,]+[·,]?\s*|[·,]\s*", text)  # break after spaces, '·' and ','
+
     for tok in tokens:
         if _measure((cur + tok).rstrip(), size) <= limit:
             cur += tok
@@ -377,7 +412,8 @@ def build_architecture(data, width, palette, sizes):
     inner = width - 2 * pad
     col_w = inner / ncols
     label_w = max([_measure(e["label"], s["label"], e["focal"]) for e in data["edges"] if e["label"]] + [0])
-    gutter = min(max(col_w * 0.2, 22.0, label_w + 10.0), col_w * 0.42)
+    # zones hug their nodes (5pt), so the gutter must hold a label between two zone borders
+    gutter = min(max(col_w * 0.2, 22.0, label_w + (20.0 if data["groups"] else 10.0)), col_w * 0.45)
     node_w = col_w - gutter
     bodies = {n["title"]: (_wrap(n["body"], s["body"], node_w - 14, 2, n["path"] + ".body") if n["body"] else [])
               for n in data["nodes"]}
@@ -395,14 +431,15 @@ def build_architecture(data, width, palette, sizes):
         _check(n["title"], s["title"], node_w - 14, n["path"] + ".title", bold=True)
     bottom = y0 + nrows * node_h + (nrows - 1) * row_gap + 8.0
     for g in data["groups"]:
-        gx = pad + (g["c1"] - 1) * col_w + gutter * 0.18
-        gw = (g["c2"] - g["c1"] + 1) * col_w - gutter * 0.36
+        gx = pad + (g["c1"] - 1) * col_w + gutter / 2 - 5.0
+        gw = (g["c2"] - g["c1"] + 1) * col_w - gutter + 10.0
         gy = top + s["group"] * 0.5
         fill, stroke = (p["accent_tint"], p["accent"]) if g["focal"] else (p["paper_2"], p["rule"])
         svg.rect(gx, gy, gw, bottom - gy, fill=fill, stroke=stroke, sw=0.9 if g["focal"] else 0.6, rx=4)
+        svg.regions.append((gx, gy, gw, bottom - gy, fill))
         _check(g["label"], s["group"], gw - 12, f"diagram(architecture).group '{g['label']}'", bold=True)
-        svg.label_box(gx + gw / 2, gy + s["group"] * 0.35, g["label"], s["group"],
-                      p["accent"] if g["focal"] else p["muted"])
+        svg.line_label(gx + gw / 2, gy, g["label"], s["group"],
+                       p["accent"] if g["focal"] else p["muted"], p["paper"])
     for n in data["nodes"]:
         b = boxes[n["title"]]
         svg.rect(b["x"], b["y"], b["w"], b["h"], fill="#FFFFFF",
@@ -452,8 +489,8 @@ def build_schema(data, width, palette, sizes):
     if frame:
         svg.rect(pad - 4, top - s["legend"] * 0.6, width - 2 * pad + 8, bottom - top + s["legend"] * 0.6 + 4,
                  stroke=p["rule"], sw=0.7, rx=4, dash="3,2.4")
-        svg.label_box(pad + 6 + _measure(frame, s["legend"], True) / 2, top - s["legend"] * 0.6 + s["legend"] * 0.35,
-                      frame, s["legend"], p["muted"])
+        svg.line_label(pad + 6 + _measure(frame, s["legend"], True) / 2, top - s["legend"] * 0.6,
+                       frame, s["legend"], p["muted"], p["paper"])
     boxes = {}
     for t in data["tables"]:
         if t["title"] in boxes:
@@ -463,9 +500,11 @@ def build_schema(data, width, palette, sizes):
         h = heights[t["title"]]
         boxes[t["title"]] = {"x": x, "y": y0, "w": tw, "h": h, "col": t["col"], "row": t["row"]}
         stroke = p["accent"] if t["focal"] else p["ink"]
-        svg.rect(x, y0, tw, h, fill="#FFFFFF", stroke=stroke, sw=0.95 if t["focal"] else 0.7, rx=3)
-        svg.rect(x + 0.5, y0 + 0.5, tw - 1, head_h - 1, fill=p["accent_tint"] if t["focal"] else p["paper_2"], rx=2.5)
+        svg.rect(x, y0, tw, h, fill="#FFFFFF", rx=3)
+        svg.rect(x, y0, tw, head_h, fill=p["accent_tint"] if t["focal"] else p["paper_2"], rx=3)
+        svg.rect(x, y0 + head_h - 3, tw, 3, fill=p["accent_tint"] if t["focal"] else p["paper_2"])
         svg.rect(x, y0 + head_h - 0.3, tw, 0.5, fill=p["rule"])
+        outline = (x, y0, tw, h, stroke, 0.95 if t["focal"] else 0.7)
         bw = 0
         if t["badge"]:
             bw = _measure(t["badge"], s["chip"]) + 6
@@ -479,7 +518,8 @@ def build_schema(data, width, palette, sizes):
         for k, r in enumerate(t["rows"]):
             ry = y0 + head_h + row_h * k
             if k % 2 == 1:
-                svg.rect(x + 0.5, ry, tw - 1, row_h, fill="#FAFAFA")
+                last = k == len(t["rows"]) - 1 and not t["foot"]
+                svg.rect(x, ry, tw, row_h - (3 if last else 0), fill="#FAFAFA")
             base = ry + row_h / 2 + s["field"] * 0.36
             svg.text(x + 6, base, r["field"], s["field"], p["ink"])
             cw = 0
@@ -493,6 +533,8 @@ def build_schema(data, width, palette, sizes):
             fy = y0 + head_h + row_h * len(t["rows"])
             svg.rect(x, fy, tw, 0.45, fill=p["rule"])
             svg.text(x + 6, fy + foot_h / 2 + s["foot"] * 0.36, t["foot"], s["foot"], p["muted"])
+        ox, oy, ow, oh, oc, osw = outline
+        svg.rect(ox, oy, ow, oh, stroke=oc, sw=osw, rx=3)  # outline last so fills never cover it
     for e in data["edges"]:
         for end in ("src", "dst"):
             if e[end] not in boxes:
