@@ -103,7 +103,7 @@ uv run --with reportlab --with pypdf --with rdflib python3 skills/report-design/
 - `#####`·`######`는 H4 모양으로 나옵니다.
 - 표 칸 안에서 줄을 바꾸려면 `<br>`을 씁니다.
 - `---`는 얇은 가로 구분선이 됩니다. 쪽을 넘기고 싶으면 `<!-- pagebreak -->`를 씁니다.
-- 섹션마다 새 쪽에서 시작하려면 `--section-break h2`(또는 frontmatter `section_break: h2`)를 씁니다. 첫 섹션을 뺀 모든 `#`/`##` 앞에서 쪽을 넘기고, `h3`이면 `###`에서도 넘깁니다. A4 문서에만 적용됩니다.
+- 섹션이 쪽 끝에서 잘리지 않게 하려면 `--section-break fit`(또는 frontmatter `section_break: fit`)을 씁니다. `#`/`##` 섹션이 현재 쪽에 다 들어가면 그대로 두고, 넘칠 때만 새 쪽에서 시작합니다. 섹션마다 무조건 새 쪽을 쓰려면 `h2`(`h3`이면 `###`에서도)를 씁니다. A4 문서에만 적용됩니다.
 - 같은 수치를 차트와 표로 함께 보일 때는 차트를 위에, 표를 아래에 둡니다.
 - 제목이 쪽 맨 아래에 혼자 남지 않도록, 제목은 항상 다음 내용과 함께 넘어갑니다.
 
@@ -152,7 +152,7 @@ subtitle: 2099년 4분기 · 가상 데이터
 
 | 이렇게 쓰면 | 이렇게 나옵니다 |
 |---|---|
-| ```` ```diagram steps ```` 등 | 벡터 다이어그램 5종: `steps`(단계 흐름), `boundary`(경계·영역), `pipeline`(처리 파이프라인), `layers`(계층 구조), `cycle`(순환 구조) |
+| ```` ```diagram steps ```` 등 | 벡터 다이어그램 13종: 기본 5종 `steps`(단계 흐름), `boundary`(경계·영역), `pipeline`(처리 파이프라인), `layers`(계층 구조), `cycle`(순환 구조)과 확장 8종 `timeline`, `gantt`, `quadrant`, `compare`, `tree`, `funnel`, `pyramid`, `venn` |
 | ```` ```columns 2 ```` / ```` ```columns 3 ```` | 2단·3단 카드. 칸은 `\|\|\|`로 나눕니다 |
 | ```` ```grid 2x2 ```` | 4분할 카드 |
 | ```` ```metrics ```` | 큰 숫자로 보여 주는 핵심 지표 3칸 |
@@ -212,7 +212,7 @@ center: 지속 자산화
 | `--font-dir` | Noto Sans KR 글꼴이 있는 폴더 | `~/Library/Fonts` |
 | `--export-png-dir` | 쪽마다 PNG를 저장할 폴더 (`pdftoppm` 필요) | 없음 |
 | `--png-dpi` | PNG 해상도. 144이면 슬라이드가 정확히 `1920×1080` | `144` |
-| `--section-break` | `h2`: 첫 섹션 뒤 `#`/`##`마다 새 쪽, `h3`: `###`에서도 새 쪽 (A4 문서만, frontmatter `section_break`보다 우선) | `off` |
+| `--section-break` | `fit`: 넘칠 섹션만 새 쪽, `h2`: 첫 섹션 뒤 `#`/`##`마다 새 쪽, `h3`: `###`에서도 새 쪽 (A4 문서만, frontmatter `section_break`보다 우선) | `off` |
 | `--expect-pages` | 기대하는 쪽 수. 다르면 PDF를 지우고 오류를 냅니다 | 없음 |
 
 ## 문제가 생기면
@@ -236,7 +236,7 @@ center: 지속 자산화
 | 문서 | 내용 |
 |---|---|
 | [markdown-guide.md](skills/report-design/references/markdown-guide.md) | Markdown 문법 전체와 레이아웃·테마 규칙 |
-| [diagram-grammar.md](skills/report-design/references/diagram-grammar.md) | 다이어그램 5종의 문법과 슬라이드에서 쓸 수 있는 노드 수 |
+| [diagram-grammar.md](skills/report-design/references/diagram-grammar.md) | 다이어그램 13종과 차트 2종(`bar`, `dot`)의 문법, A4·슬라이드별 개수 상한 |
 | [diagram-catalog.md](skills/report-design/references/diagram-catalog.md) | 표와 다이어그램 중 무엇을 쓸지 고르는 기준, 바로 쓰는 예시 12종 |
 | [slide-patterns.md](skills/report-design/references/slide-patterns.md) | 발표 슬라이드 구성 패턴 6가지 |
 | [theme-customization.md](skills/report-design/references/theme-customization.md) | 색상 테마 만들기와 대비 규칙 |

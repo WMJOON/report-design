@@ -29,6 +29,7 @@ from reportlab.graphics import renderPDF
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfbase.pdfmetrics import registerFontFamily
 from reportlab.platypus import (
     BaseDocTemplate,
     Flowable,
@@ -67,9 +68,10 @@ def parse_args():
                    help="Snap table column lines to N equal grid cells across the text width (0 = off)")
     p.add_argument("--table-merge", choices=["auto", "off"], default="off",
                    help="auto: merge leading blank table cells into the cell above (row span); off: keep every cell")
-    p.add_argument("--section-break", choices=["off", "h2", "h3"], default=None,
-                   help="Document layouts: start a new page before every heading at this level or above, except the first "
-                        "(h2 = each # / ## section; h3 also breaks at ###). Overrides frontmatter 'section_break'. Default off")
+    p.add_argument("--section-break", choices=["off", "fit", "h2", "h3"], default=None,
+                   help="Document layouts. fit: a # / ## section that would overflow the current page starts on a new page "
+                        "(sections that fit share a page); h2: every # / ## section after the first starts a new page; "
+                        "h3: also at ###. Overrides frontmatter 'section_break'. Default off")
     p.add_argument("--export-png-dir", type=Path, help="Optional directory for per-page PNG export")
     p.add_argument("--png-dpi", type=int, default=144, help="PNG DPI (144 = exact 1920x1080 for 16:9 slides)")
     return p.parse_args()
@@ -87,6 +89,10 @@ def register_fonts(tokens, font_dir):
         raise FileNotFoundError("Missing Korean fonts: " + ", ".join(missing))
     for name, fn in wanted.items():
         pdfmetrics.registerFont(TTFont(name, str(font_dir / fn)))
+    # Tie the faces into families so inline **bold** (<b>) switches to DS-Bold. Without this ReportLab
+    # keeps the base face and Markdown bold renders as regular text. No italic face: italic stays upright.
+    for base in ("DS-Regular", "DS-Semibold", "DS-Bold"):
+        registerFontFamily(base, normal=base, bold="DS-Bold", italic=base, boldItalic="DS-Bold")
 
 
 def build_styles(tokens, mode):
@@ -869,7 +875,80 @@ def validate_structure(meta, blocks, mode):
 
 
 TABLE_MERGE = False
-SECTION_BREAK = None  # None = take frontmatter 'section_break' (default off); "off" | "h2" | "h3"
+SECTION_BREAK = None  # None = take frontmatter 'section_break' (default off); "off" | "fit" | "h2" | "h3"
+
+
+def mark_sections(blocks, level=2):
+    """section_break: fit — put a section_mark block before each heading of level <= `level`."""
+    out = []
+    for blk in blocks:
+        if blk["kind"] == "heading" and blk["level"] <= level:
+            out.append({"kind": "section_mark"})
+        out.append(blk)
+    return out
+
+
+class _SectionMark(Flowable):
+    """Zero-size marker; _keep_sections() groups the flowables that follow it."""
+
+    def wrap(self, aw, ah):
+        return 0, 0
+
+    def draw(self):
+        pass
+
+
+class SectionKeep(KeepTogether):
+    """Keep a whole section on one page when it fits; if it would overflow from mid-page, start a new page.
+
+    Unlike plain KeepTogether, a section taller than a page that already starts at the top of a page
+    is split in place (no empty page in front of it).
+    """
+
+    def __init__(self, flowables, page_h):
+        super().__init__(flowables)
+        self._page_h = page_h
+
+    def _measure(self, aW, aH):
+        # KeepTogether.wrap reports 0xffffff to force a split, so nested containers (heading groups)
+        # are measured by their real content height (_H) instead.
+        total, prev_after = 0.0, 0.0
+        for idx, f in enumerate(self._content):
+            _, h = f.wrapOn(self.canv, aW, aH)
+            if isinstance(f, KeepTogether):
+                h = f._H
+            before = f.getSpaceBefore() if idx else 0.0
+            total += h + max(before, prev_after)
+            prev_after = f.getSpaceAfter()
+        return total
+
+    def split(self, aW, aH):
+        content = self._content[:]
+        # The first piece of a split is added without further splitting, so lead with an action
+        # flowable (as KeepTogether does) rather than a nested container.
+        if aH >= self._page_h - 1.0 or self._measure(aW, aH) <= aH:
+            return [self.NullActionFlowable()] + content
+        return [PageBreak()] + content
+
+
+def _keep_sections(story, page_h):
+    out, group = [], None
+    for f in story:
+        if isinstance(f, _SectionMark):
+            if group:
+                out.append(SectionKeep(group, page_h))
+            group = []
+            continue
+        if isinstance(f, PageBreak) and group is not None:
+            if group:
+                out.append(SectionKeep(group, page_h))
+            group = None
+            out.append(f)
+            continue
+        (group if group is not None else out).append(f)
+    if group:
+        out.append(SectionKeep(group, page_h))
+    return out
 
 
 def apply_section_breaks(blocks, level):
@@ -1415,6 +1494,10 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
         is_lead = presentation and kind == "paragraph" and prev is not None and prev["kind"] == "heading" and prev["level"] in {1, 2}
         prev = blk
 
+        if kind == "section_mark":
+            story.append(_SectionMark())
+            continue
+
         if kind == "pagebreak":
             story.append(PageBreak())
             slide_index += 1
@@ -1796,10 +1879,12 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
     meta, blocks = parse_markdown(md_text, mode)
     validate_structure(meta, blocks, mode)
     section_break = SECTION_BREAK or str(meta.get("section_break", "off")).strip().lower()
-    if section_break not in {"off", "h2", "h3"}:
-        raise ValueError(f"frontmatter section_break: expected off, h2 or h3 (got '{section_break}')")
-    if section_break != "off" and not presentation:  # slides already break at every `---`
+    if section_break not in {"off", "fit", "h2", "h3"}:
+        raise ValueError(f"frontmatter section_break: expected off, fit, h2 or h3 (got '{section_break}')")
+    if section_break in {"h2", "h3"} and not presentation:  # slides already break at every `---`
         blocks = apply_section_breaks(blocks, int(section_break[1]))
+    elif section_break == "fit" and not presentation:
+        blocks = mark_sections(blocks)
 
     doc_title = meta.get("title")
     if not doc_title:
@@ -1863,7 +1948,7 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
     if presentation:
         _expand_slides_to_fill(story, content_width, frame_height, tokens["growth"]["text_card"])
     else:
-        story = _glue_headings(story)
+        story = _keep_sections(_glue_headings(story), frame.height - frame.topPadding - frame.bottomPadding)
     doc.build(story)
 
     count = len(PdfReader(str(output_path)).pages)

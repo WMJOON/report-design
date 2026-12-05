@@ -55,7 +55,7 @@ eyebrow: EXECUTION PIPELINE · 5단계 무결성 보장 흐름
 |---|---|---|---|
 | 디자인 정본 | YAML 토큰 + 레이아웃 | `{layout, theme}.ttl` | 테마 내 타이포 혼입 차단 |
 | 콘텐츠 입력 | 전용 YAML 스키마 | 순수 Markdown(`.md`) | DDS·Obsidian 즉시 호환 |
-| 다이어그램 | 외부 SVG 별도 제작 | 내장 ReportLab 벡터 5종 | 폰트·컬러 일체화 |
+| 다이어그램 | 외부 SVG 별도 제작 | 내장 ReportLab 벡터 13종 + 차트 | 폰트·컬러 일체화 |
 
 ## 3. 전환 원칙과 위험 대응
 

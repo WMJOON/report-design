@@ -44,6 +44,7 @@ footer_right: 2099.12.31
 | `## EYEBROW :: 제목` or `<!-- eyebrow: ... -->` + `## 제목` | Accent eyebrow + H2 (Document) or SlideHeadline (Slide) |
 | `---` | Thin horizontal rule (Document) or slide break (Slide) |
 | `<!-- pagebreak -->` | Explicit page break (Document; also accepted in Slide) |
+| frontmatter `section_break: fit` (or `--section-break fit`) | Document: a `#`/`##` section that would overflow the current page starts on a new page; sections that fit share the page. A section longer than a page starts on a fresh page and continues across pages |
 | frontmatter `section_break: h2` (or `--section-break h2`) | Document: every `#`/`##` section after the first starts on a new page; `h3` also breaks at `###`. A `---` rule right before the heading is dropped and an explicit pagebreak is not doubled |
 | `> [!decision] 제목` | Dark-navy left badge box |
 | `> [!hypothesis] 제목` | Accent-bordered tinted proposition box |

@@ -1,7 +1,7 @@
 ---
 eyebrow: EDITORIAL SLIDES | 16:9 MARKDOWN + {LAYOUT, THEME}.TTL | DEMO ONLY
 title: 마크다운 기반 16:9\n에디토리얼 발표 슬라이드
-subtitle: 40pt 전용 표지, 고정 리딩 라인 헤드라인, 2·3·4분할 레이아웃, 그리고 5종 벡터 다이어그램을 지원합니다.
+subtitle: 40pt 전용 표지, 고정 리딩 라인 헤드라인, 2·3·4분할 레이아웃, 13종 벡터 다이어그램과 막대·점 차트를 지원합니다.
 footer_left: REPORT-DESIGN SLIDES DEMO · 가상 데이터
 footer_right: 2099.12.31
 ---
@@ -70,7 +70,7 @@ center: 지속 자산화
 - 표 컬럼 너비 자동 비례
 |||
 ### 03 · 외부 시각화 연동
-기본 흐름 5종은 네이티브 벡터로, **Quadrant·Radar·Gantt·Treemap** 등은 `diagram-design` 템플릿을 참조해 PNG로 임베딩합니다.
+다이어그램 13종과 차트 **bar·dot** 은 네이티브 벡터로 그리고, 블록이 없는 **Radar·Treemap** 만 SVG로 임베딩합니다.
 
 - `data-visualization.ttl` 정본
 - `![caption](png)` 즉시 삽입
