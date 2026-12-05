@@ -29,6 +29,7 @@ Native ReportLab vector diagrams styled after [cathrynlavery/diagram-design](htt
 | Tables/entities with fields and relations | ```` ```diagram schema ```` | ≤3 columns |
 | Compare amounts across categories; signed change; a change split into 2–3 components | ```` ```diagram bar ```` | 2–12 / 2–7 rows, 1–3 series |
 | One value per row at 2–4 points in time (share, rate) | ```` ```diagram dot ```` | 2–12 / 2–7 rows, 2–4 series |
+| Change over many periods (quarterly margin, a trend of 3+ points) | ```` ```diagram line ```` | 3–16 / 3–10 points, 1–4 / 1–3 series |
 
 ## Variant syntax
 
@@ -244,6 +245,27 @@ series: 2097 | 2098 | 2099
 unit: %
 - 하드웨어 | 46.0 | 38.5 | 31.2 *
 - 클라우드 | 18.0 | 24.0 | 29.5
+```
+````
+
+### 15b. `line`
+
+Values over an ordered x axis (quarters, months, years), one line per series, on one y axis. Each row is `- x label | value` for one line, or with `series: A | B | C` one value per series (`- 2025Q3 | 11.7 | 3.1 | 2.6`). Rows are drawn left to right in the order written.
+
+- Series look: 1st `primaryColor` solid line + circle, 2nd `diagramAccent` solid + square, 3rd `diagramMuted` dashed + circle, 4th `diagramSoft` dotted + square. Identity never depends on color alone; 2+ series also get a legend above the plot.
+- Each line ends with a direct label `series value` at the right (values only for one series); labels that would collide are pushed apart.
+- A trailing ` *` on one row (at most 1) shades that x position with `accent_tint` and colors its x label.
+- The y axis includes 0 when all values share a sign and the nearest one is within half of the farthest; otherwise it fits the data. A 0 line is drawn when values cross zero. Never put two units on one chart: draw two charts instead.
+- x labels thin out (every 2nd, 3rd …) when they would overlap; the last label always shows.
+
+````markdown
+```diagram line
+eyebrow: MARGIN · 최근 4개 분기 합산(TTM) 영업이익률
+series: 클라우드 | 하드웨어 | 교육
+unit: %
+- 2098Q3 | 12.1 | 1.4 | 0.2
+- 2098Q4 | 13.5 | 0.6 | 0.4 *
+- 2099Q1 | 13.0 | 0.1 | 0.9
 ```
 ````
 

@@ -162,6 +162,7 @@ subtitle: 2099년 4분기 · 가상 데이터
 | `- [ ] 할 일` / `- [x] 완료` | 2열 체크리스트 |
 | Markdown 표 | 남색 머리글 표. 열 너비는 내용 길이에 맞춰 자동으로 나눕니다 |
 | ```` ```diagram bar ```` / ```` ```diagram dot ```` | 테마 색으로 그리는 막대 차트(음수면 양방향, `series:`로 누적)와 기간 비교 점 차트. 값은 막대·점 옆에 직접 적힙니다 |
+| ```` ```diagram line ```` | 분기·월 같은 순서형 x 축의 선 차트(1~4계열). 선 모양·표식으로 계열을 구분하고 끝 값을 직접 적습니다 |
 | `![설명](image.png)` 또는 `![설명](image.svg)` | 이미지와 캡션. SVG는 벡터 그대로 들어가며, SVG 안의 글자는 테마 글꼴(굵은 글자는 굵은 글꼴)로 바뀌어 한글이 나옵니다 |
 
 다이어그램 예시입니다. 줄마다 `번호 | 제목 | 설명`을 쓰고, 강조하고 싶은 노드 끝에 `*`를 붙입니다(다이어그램당 최대 2개).
@@ -236,7 +237,7 @@ center: 지속 자산화
 | 문서 | 내용 |
 |---|---|
 | [markdown-guide.md](skills/report-design/references/markdown-guide.md) | Markdown 문법 전체와 레이아웃·테마 규칙 |
-| [diagram-grammar.md](skills/report-design/references/diagram-grammar.md) | 다이어그램 13종과 차트 2종(`bar`, `dot`)의 문법, A4·슬라이드별 개수 상한 |
+| [diagram-grammar.md](skills/report-design/references/diagram-grammar.md) | 다이어그램 13종과 차트 3종(`bar`, `dot`, `line`)의 문법, A4·슬라이드별 개수 상한 |
 | [diagram-catalog.md](skills/report-design/references/diagram-catalog.md) | 표와 다이어그램 중 무엇을 쓸지 고르는 기준, 바로 쓰는 예시 12종 |
 | [slide-patterns.md](skills/report-design/references/slide-patterns.md) | 발표 슬라이드 구성 패턴 6가지 |
 | [theme-customization.md](skills/report-design/references/theme-customization.md) | 색상 테마 만들기와 대비 규칙 |
@@ -247,7 +248,7 @@ center: 지속 자산화
 - `sample-handbook.md`: A4 3쪽 종합 핸드북 (다이어그램 5종, 표, 체크리스트, 결정문)
 - `sample-architecture-rfc.md`: A4 2쪽 기술 제안서 (`corporate` 테마, 3단·2×2 카드)
 - `sample-weekly-brief.md`: A4 1쪽 주간 브리프 (지표, 단계 흐름, 순환 구조)
-- `sample-charts.md`: 네이티브 차트 `bar`(단순·양방향·누적)와 `dot`(기간 비교), A4·16:9 겸용
+- `sample-charts.md`: 네이티브 차트 `bar`(단순·양방향·누적)와 `dot`(기간 비교), `line`(분기별 추이), A4·16:9 겸용
 - `sample-slides.md`: 16:9 6장 발표 자료 (표지, 리드 문단, 2단·3단·2×2, 파이프라인)
 - `sample-landscape-table.md`: A4 가로 2쪽 표 문서 (9열 비교표 세로 병합, 같은 머리글 표 2개 칼럼 폭 정렬)
 

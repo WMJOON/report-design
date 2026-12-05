@@ -200,11 +200,10 @@ dv:Gantt a dv:QuantitativeChart ;
 dv:LineChart a dv:QuantitativeChart ;
     skos:prefLabel "Line Chart"@en , "선형 추이 차트"@ko ;
     dv:fenceKeyword "line" ;
-    dv:renderEngine "diagram-design" ;
-    dv:diagramDesignRef "references/type-line.md" ;
+    dv:renderEngine "native" ;
     dv:maxAccents 1 ;
-    dv:recommendedMaxItems 12 ;
-    dv:whenToUse "Metric trajectory over ordered intervals with 1-3 series."@en .
+    dv:recommendedMaxItems 16 ;
+    dv:whenToUse "Metric trajectory over 3-16 ordered intervals (quarters, months) with 1-4 series on one y axis; series differ by line style and marker as well as color, with direct end labels."@en .
 
 dv:Treemap a dv:QuantitativeChart ;
     skos:prefLabel "Treemap"@en , "트리맵"@ko ;

@@ -459,7 +459,7 @@ def _draw_stack(canvas, measured, x, top_y, gap):
 # 8-key theme palette only, accent budget of 2, A4 and 16:9 limits.
 
 EXTENDED_DIAGRAM_VARIANTS = {"timeline", "gantt", "quadrant", "compare", "tree", "funnel", "pyramid", "venn",
-                             "bar", "dot"}
+                             "bar", "dot", "line"}
 DIAGRAM_VARIANTS = DIAGRAM_VARIANTS | EXTENDED_DIAGRAM_VARIANTS
 
 DIAGRAM_LIMITS["document"].update({
@@ -474,6 +474,7 @@ DIAGRAM_LIMITS["document"].update({
     "venn_title": 10, "venn_body": 72, "venn_center": 10,
     "chart_rows_min": 2, "chart_rows_max": 12, "chart_label": 24, "chart_series_max": 3, "dot_series_max": 4,
     "chart_series_name": 12, "chart_unit": 6,
+    "line_points_min": 3, "line_points_max": 16, "line_x_label": 10, "line_series_max": 4,
 })
 DIAGRAM_LIMITS["presentation"].update({
     "milestones_min": 3, "milestones_max": 5, "tl_date": 16, "tl_title": 24, "tl_body": 56,
@@ -487,6 +488,7 @@ DIAGRAM_LIMITS["presentation"].update({
     "venn_title": 8, "venn_body": 48, "venn_center": 8,
     "chart_rows_min": 2, "chart_rows_max": 7, "chart_label": 16, "chart_series_max": 3, "dot_series_max": 4,
     "chart_series_name": 10, "chart_unit": 6,
+    "line_points_min": 3, "line_points_max": 10, "line_x_label": 8, "line_series_max": 3,
 })
 
 _EXT_KV = {
@@ -496,6 +498,7 @@ _EXT_KV = {
     "venn": {"center", "center_label"},
     "bar": {"series", "unit", "decimals", "total"},
     "dot": {"series", "unit", "decimals"},
+    "line": {"series", "unit", "decimals"},
 }
 
 
@@ -638,7 +641,7 @@ def parse_extended_diagram(variant, body_text):
                     node["body"] = parts[2]
             levels.append(node)
         data["levels"] = levels
-    elif variant in {"bar", "dot"}:
+    elif variant in {"bar", "dot", "line"}:
         rows, dec = [], 0
         for idx, (_, parts, acc) in enumerate(items):
             node = base(acc)
@@ -707,6 +710,7 @@ def _validate_extended(data, limits, path):
         "venn": ({"sets"}, {"center_label"}),
         "bar": ({"items", "decimals"}, {"series", "unit", "total"}),
         "dot": ({"items", "decimals", "series"}, {"unit"}),
+        "line": ({"items", "decimals"}, {"series", "unit"}),
     }
     req_v, opt_v = variant_fields[variant]
     allowed = {"type", "width", "variant", "eyebrow", "title", "level", "caption"} | req_v | opt_v
@@ -853,6 +857,30 @@ def _validate_extended(data, limits, path):
         _require_str(data, "total", L["chart_series_name"], path, required=False)
         if data.get("total") and not series:
             raise ValueError(f"{path}.total: a net-total marker needs 'series:' (stacked bars)")
+        if not isinstance(data["decimals"], int) or not 0 <= data["decimals"] <= 9:
+            raise ValueError(f"{path}.decimals: expected an integer 0-9")
+
+    elif variant == "line":
+        rows = data["items"]
+        _ext_count(rows, L["line_points_min"], L["line_points_max"], f"{path}.items", "points (x values)")
+        _ext_objects(rows, f"{path}.items", {"label", "values", "accent"}, ("label", "values"))
+        _check_accent_budget(rows, f"{path}.items", max_accents=1)
+        series = data.get("series")
+        if series is not None:
+            _ext_count(series, 1, L["line_series_max"], f"{path}.series", "series")
+            _ext_strlist(series, L["chart_series_name"], f"{path}.series")
+        n_vals = len(series) if series else 1
+        for idx, r in enumerate(rows):
+            rpath = f"{path}.items[{idx}]"
+            _require_str(r, "label", L["line_x_label"], rpath)
+            vals = r["values"]
+            if (not isinstance(vals, list) or len(vals) != n_vals
+                    or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals)):
+                raise ValueError(f"{rpath}.values: expected {n_vals} number(s) after the x label (one per series)"
+                                 + ("" if series else "; add 'series: A | B' for more than one line"))
+        if len({v for r in rows for v in r["values"]}) < 2:
+            raise ValueError(f"{path}.items: every value is the same; nothing to plot")
+        _require_str(data, "unit", L["chart_unit"], path, required=False)
         if not isinstance(data["decimals"], int) or not 0 <= data["decimals"] <= 9:
             raise ValueError(f"{path}.decimals: expected an integer 0-9")
 
@@ -1633,6 +1661,10 @@ class DiagramFlowable(Flowable):
             per = min(extra / n, detail["row_h"] * 0.5)
             detail["row_h"] += per
             return detail, per * n
+        if variant == "line":
+            per = min(extra, detail["plot_h"] * 0.6)
+            detail["plot_h"] += per
+            return detail, per
         if variant in {"bar", "dot"}:
             n = len(detail["rows"])
             per = min(extra / n, detail["row_h"] * 0.6)
@@ -2021,6 +2053,181 @@ class DiagramFlowable(Flowable):
             self._chart_dot(canvas, x_of(vals[-1]), cy, 3.0 * S, dp["accent"] if r.get("accent") else primary,
                             self.white, 0.8 * S)
             self._chart_label(canvas, det, row, x_of(max(vals)) + 3.0 * S, cy)
+
+    # ── line: ordered x points, 1-4 series, one y axis ─────────────────────
+    # Identity never rests on color alone: series 1-2 solid, 3 dashed, 4 dotted, with
+    # alternating round/square markers, a legend (2+ series) and a direct end label.
+
+    def _line_styles(self):
+        dp = self.dp
+        return [(self.tokens["color"]["primary"], None, "o"), (dp["accent"], None, "s"),
+                (dp["muted"], (3.2, 2.0), "o"), (dp["soft"], (1.0, 1.8), "s")]
+
+    def _measure_line(self, inner_w):
+        S, xs, d = self._S, self.xs, self.data
+        rows = d["items"]
+        series = d.get("series") or [""]
+        val_font, val_size = "DS-Semibold", xs["chip"].fontSize
+        tick_size = xs["axis"].fontSize
+        vals = [v for r in rows for v in r["values"]]
+        lo, hi = min(vals), max(vals)
+        if lo > 0 and lo <= hi * 0.5:
+            lo = 0.0   # 값이 0 쪽으로 넓게 퍼지면 0 을 넣는다
+        if hi < 0 and hi >= lo * 0.5:
+            hi = 0.0
+        ticks, tick_dec = self._nice_ticks(lo, hi)
+        unit = d.get("unit", "")
+
+        def tick_txt(t):
+            txt = f"{abs(t):,.{tick_dec}f}"
+            if t < 0 and float(txt.replace(",", "")) != 0:
+                txt = "\u2212" + txt
+            return txt + unit
+
+        y_lab_w = max(pdfmetrics.stringWidth(tick_txt(t), "DS-Semibold", tick_size) for t in ticks) + 5.0 * S
+        ends = []
+        for j, name in enumerate(series):
+            last = rows[-1]["values"][j]
+            text = (name + " " if name else "") + self._chart_fmt(last)
+            ends.append({"j": j, "text": text, "w": pdfmetrics.stringWidth(text, val_font, val_size)})
+        end_w = max(e["w"] for e in ends) + 12.0 * S
+        plot_x = y_lab_w
+        plot_w = inner_w - plot_x - end_w
+        if plot_w < inner_w * 0.5:
+            raise ValueError("diagram(line): end labels leave too little room for the plot; shorten series names")
+        n = len(rows)
+        step = plot_w / (n - 1)
+        x_lab_w = max(pdfmetrics.stringWidth(r["label"], "DS-Semibold", tick_size) for r in rows) + 6.0 * S
+        every = 1
+        while every < n and step * every < x_lab_w:
+            every += 1
+        legend = []
+        if d.get("series") and len(series) >= 2:
+            legend = list(enumerate(series))
+        leg_h = xs["axis"].leading if legend else 0.0
+        leg_gap = 8.0 * S if legend else 4.0 * S
+        plot_h = (150.0 if not self.presentation else 120.0) * S
+        tick_gap = 5.0 * S
+        total = leg_h + leg_gap + plot_h + tick_gap + tick_size * 1.2
+        return total, {"plot_x": plot_x, "plot_w": plot_w, "plot_h": plot_h, "lo": ticks[0], "hi": ticks[-1],
+                       "ticks": ticks, "tick_txt": [tick_txt(t) for t in ticks], "every": every, "ends": ends,
+                       "legend": legend, "leg_h": leg_h, "leg_gap": leg_gap, "tick_gap": tick_gap,
+                       "val_font": val_font, "val_size": val_size, "tick_size": tick_size}
+
+    def _line_marker(self, canvas, kind, cx, cy, r, fill_hex):
+        canvas.saveState()
+        canvas.setFillColor(_hex(fill_hex))
+        canvas.setStrokeColor(_hex(self.white))
+        canvas.setLineWidth(0.9 * self._S)
+        if kind == "s":
+            canvas.rect(cx - r * 0.9, cy - r * 0.9, r * 1.8, r * 1.8, stroke=1, fill=1)
+        else:
+            canvas.circle(cx, cy, r, stroke=1, fill=1)
+        canvas.restoreState()
+
+    def _draw_line(self, canvas, x0, body_top, det):
+        dp, S, xs, d = self.dp, self._S, self.xs, self.data
+        rows = d["items"]
+        styles = self._line_styles()
+        lo, hi = det["lo"], det["hi"]
+        px, pw, ph = x0 + det["plot_x"], det["plot_w"], det["plot_h"]
+        n = len(rows)
+        if det["legend"]:
+            lx, ly = px, body_top - det["leg_h"] * 0.78
+            canvas.saveState()
+            canvas.setFont("DS-Semibold", xs["axis"].fontSize)
+            for j, name in det["legend"]:
+                color, dash, mk = styles[j]
+                cy = ly + xs["axis"].fontSize * 0.33
+                canvas.setStrokeColor(_hex(color))
+                canvas.setLineWidth(1.6 * S)
+                canvas.setDash([v * S for v in dash] if dash else [])
+                canvas.line(lx, cy, lx + 14.0 * S, cy)
+                canvas.setDash([])
+                self._line_marker(canvas, mk, lx + 7.0 * S, cy, 2.2 * S, color)
+                canvas.setFillColor(_hex(dp["soft"]))
+                canvas.drawString(lx + 18.0 * S, ly, name)
+                lx += 18.0 * S + pdfmetrics.stringWidth(name, "DS-Semibold", xs["axis"].fontSize) + 12.0 * S
+            canvas.restoreState()
+        top = body_top - det["leg_h"] - det["leg_gap"]
+        bot = top - ph
+
+        def x_of(i):
+            return px + i * pw / (n - 1)
+
+        def y_of(v):
+            return bot + (v - lo) / (hi - lo) * ph
+
+        for r_i, r in enumerate(rows):   # 강조 x 위치: 옅은 띠
+            if r.get("accent"):
+                half = pw / (n - 1) * 0.42
+                canvas.saveState()
+                canvas.setFillColor(_hex(dp["accent_tint"] if "accent_tint" in dp else _blend(dp["accent"], self.white, 0.88)))
+                canvas.rect(x_of(r_i) - half, bot, 2 * half, ph, stroke=0, fill=1)
+                canvas.restoreState()
+        canvas.saveState()
+        canvas.setFont("DS-Semibold", det["tick_size"])
+        canvas.setFillColor(_hex(dp["soft"]))
+        for t, txt in zip(det["ticks"], det["tick_txt"]):
+            _draw_line(canvas, px, y_of(t), px + pw, y_of(t), _blend(dp["rule"], self.white, 0.35), 0.5)
+            canvas.drawRightString(px - 5.0 * S, y_of(t) - det["tick_size"] * 0.34, txt)
+        ty = bot - det["tick_gap"] - det["tick_size"]
+        shown = set(range(0, n, det["every"])) | {n - 1}
+        if det["every"] > 1 and (n - 1) % det["every"] and (n - 1) - max(i for i in shown if i < n - 1) < det["every"]:
+            shown.discard(max(i for i in shown if i < n - 1))   # 마지막 라벨과 겹치는 바로 앞 라벨
+        for i in sorted(shown):
+            if rows[i].get("accent"):
+                canvas.setFillColor(_hex(dp["accent"]))
+            canvas.drawCentredString(x_of(i), ty, rows[i]["label"])
+            canvas.setFillColor(_hex(dp["soft"]))
+        canvas.restoreState()
+        if lo < 0 < hi:
+            _draw_line(canvas, px, y_of(0.0), px + pw, y_of(0.0), dp["muted"], 0.9)
+        else:
+            _draw_line(canvas, px, bot, px + pw, bot, dp["muted"], 0.9)
+        n_series = len(rows[0]["values"])
+        for j in range(n_series - 1, -1, -1):   # 1번 계열을 맨 위에
+            color, dash, mk = styles[j]
+            pts = [(x_of(i), y_of(r["values"][j])) for i, r in enumerate(rows)]
+            canvas.saveState()
+            canvas.setStrokeColor(_hex(color))
+            canvas.setLineWidth(1.6 * S)
+            canvas.setLineJoin(1)
+            canvas.setLineCap(1)
+            canvas.setDash([v * S for v in dash] if dash else [])
+            path = canvas.beginPath()
+            path.moveTo(*pts[0])
+            for pt in pts[1:]:
+                path.lineTo(*pt)
+            canvas.drawPath(path, stroke=1, fill=0)
+            canvas.restoreState()
+            r_m = 2.2 * S if n <= 12 else 1.7 * S
+            for x, y in pts:
+                self._line_marker(canvas, mk, x, y, r_m, color)
+        # 끝 라벨: 마지막 점 높이에 두고 겹치면 위아래로 민다
+        gap = det["val_size"] * 1.25
+        ends = sorted(({**e, "y": y_of(rows[-1]["values"][e["j"]])} for e in det["ends"]), key=lambda e: e["y"])
+        for k in range(1, len(ends)):
+            ends[k]["y"] = max(ends[k]["y"], ends[k - 1]["y"] + gap)
+        over = ends[-1]["y"] - top if ends else 0
+        if over > 0:
+            for e in ends:
+                e["y"] -= over
+            for k in range(len(ends) - 2, -1, -1):
+                ends[k]["y"] = min(ends[k]["y"], ends[k + 1]["y"] - gap)
+        canvas.saveState()
+        canvas.setFont(det["val_font"], det["val_size"])
+        for e in ends:
+            color, _dash, mk = styles[e["j"]]
+            lx = px + pw + 6.0 * S
+            if len(ends) > 1:   # 한 계열이면 마지막 점과 겹쳐 보이므로 표식 생략
+                self._line_marker(canvas, mk, lx + 2.2 * S, e["y"], 2.2 * S, color)
+                tx = lx + 7.5 * S
+            else:
+                tx = lx
+            canvas.setFillColor(_hex(dp["ink"]))
+            canvas.drawString(tx, e["y"] - det["val_size"] * 0.34, e["text"])
+        canvas.restoreState()
 
     # ── Variant 8: quadrant ─────────────────────────────────────────────────
 

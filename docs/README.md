@@ -57,10 +57,11 @@
 
 ---
 
-## 6. 네이티브 차트 `bar` · `dot` (A4 [PDF](samples/sample-charts-a4.pdf), 16:9 [PDF](samples/sample-charts-16x9.pdf))
+## 6. 네이티브 차트 `bar` · `dot` · `line` (A4 [PDF](samples/sample-charts-a4.pdf), 16:9 [PDF](samples/sample-charts-16x9.pdf))
 
 - ```` ```diagram bar ````: 단순 막대(강조 `*` 막대만 강조색), 음수가 있으면 양방향, `series:`로 2~3개 성분을 쌓고 `total:`로 순합계 점을 찍습니다.
 - ```` ```diagram dot ````: 항목마다 2~4개 시점의 값을 한 축에 놓습니다(빈 원 = 첫 시점, 채운 점 = 마지막 시점).
+- ```` ```diagram line ````: 분기·월처럼 순서가 있는 x 축 위에 1~4개 계열을 선으로 그립니다. 계열은 색과 함께 선 모양·표식으로 구분하고, 끝 값은 선 오른쪽에 적습니다.
 - 색은 테마 TTL의 주색·강조색·보조색만 쓰고, 글꼴도 본문과 같습니다. 원본: `skills/report-design/examples/sample-charts.md`
 
 | A4 Page 1 · Simple + Diverging bar | A4 Page 2 · Stacked bar + Dot |
@@ -70,3 +71,7 @@
 | Slide 4 · Stacked bar + 순증감 점 | Slide 5 · Dot (2097 → 2099) |
 | :---: | :---: |
 | ![Charts Slide 4](samples/sample-charts-16x9-4.png) | ![Charts Slide 5](samples/sample-charts-16x9-5.png) |
+
+| A4 Page 3 · Line (3계열 + 1계열) | Slide 6 · Line (분기별 이익률) |
+| :---: | :---: |
+| ![Charts A4 Page 3](samples/sample-charts-a4-3.png) | ![Charts Slide 6](samples/sample-charts-16x9-6.png) |
