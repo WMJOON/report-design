@@ -1604,6 +1604,8 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
                 ("COLSPACING", (0, 0), (-1, -1), col_gap),
             ]))
+            # 앞 문단과 붙어 보이지 않게 위에도 여백을 둔다(아래 gap 보다 약간 작게).
+            story.append(Spacer(1, gap * 0.7))
             story.append(grid)
             story.append(Spacer(1, gap))
             continue
