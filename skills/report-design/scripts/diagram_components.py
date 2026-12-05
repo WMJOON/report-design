@@ -7,6 +7,7 @@ from xml.sax.saxutils import escape
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfbase import pdfmetrics
 from reportlab.platypus import Flowable, Paragraph
 
 
@@ -457,7 +458,8 @@ def _draw_stack(canvas, measured, x, top_y, gap):
 # Same contract as the five base variants: validated dict → DiagramFlowable,
 # 8-key theme palette only, accent budget of 2, A4 and 16:9 limits.
 
-EXTENDED_DIAGRAM_VARIANTS = {"timeline", "gantt", "quadrant", "compare", "tree", "funnel", "pyramid", "venn"}
+EXTENDED_DIAGRAM_VARIANTS = {"timeline", "gantt", "quadrant", "compare", "tree", "funnel", "pyramid", "venn",
+                             "bar", "dot"}
 DIAGRAM_VARIANTS = DIAGRAM_VARIANTS | EXTENDED_DIAGRAM_VARIANTS
 
 DIAGRAM_LIMITS["document"].update({
@@ -470,6 +472,8 @@ DIAGRAM_LIMITS["document"].update({
     "tree_l2_body": True,
     "bands_min": 3, "funnel_max": 6, "pyramid_max": 5, "band_title": 12, "band_value": 8, "band_body": 72,
     "venn_title": 10, "venn_body": 72, "venn_center": 10,
+    "chart_rows_min": 2, "chart_rows_max": 12, "chart_label": 24, "chart_series_max": 3, "dot_series_max": 4,
+    "chart_series_name": 12, "chart_unit": 6,
 })
 DIAGRAM_LIMITS["presentation"].update({
     "milestones_min": 3, "milestones_max": 5, "tl_date": 16, "tl_title": 24, "tl_body": 56,
@@ -481,6 +485,8 @@ DIAGRAM_LIMITS["presentation"].update({
     "tree_l2_body": False,
     "bands_min": 3, "funnel_max": 4, "pyramid_max": 4, "band_title": 10, "band_value": 8, "band_body": 40,
     "venn_title": 8, "venn_body": 48, "venn_center": 8,
+    "chart_rows_min": 2, "chart_rows_max": 7, "chart_label": 16, "chart_series_max": 3, "dot_series_max": 4,
+    "chart_series_name": 10, "chart_unit": 6,
 })
 
 _EXT_KV = {
@@ -488,7 +494,19 @@ _EXT_KV = {
     "quadrant": {"x", "y", "quadrants"},
     "compare": {"criteria"},
     "venn": {"center", "center_label"},
+    "bar": {"series", "unit", "decimals", "total"},
+    "dot": {"series", "unit", "decimals"},
 }
+
+
+def _chart_number(text, path):
+    """Parse '1,234.5', '−4.56', '+0.3' into (float, decimals written)."""
+    t = text.strip().replace("\u2212", "-").replace(",", "")
+    if t.startswith("+"):
+        t = t[1:]
+    if not re.match(r"^-?\d+(\.\d+)?$", t):
+        raise ValueError(f"{path}: '{text}' is not a number (write 1.41, -4.56 or 1,234)")
+    return float(t), len(t.split(".")[1]) if "." in t else 0
 
 
 def _split_bar(value):
@@ -514,7 +532,7 @@ def parse_extended_diagram(variant, body_text):
         m = re.match(r"^([a-z_]+)\s*:\s*(.+)$", raw.strip())
         if m and m.group(1) in keys and not raw[:1].isspace():
             k, v = m.group(1), m.group(2).strip()
-            if k in {"columns", "criteria", "quadrants"}:
+            if k in {"columns", "criteria", "quadrants", "series"}:
                 data[k] = _split_bar(v)
             elif k in {"x", "y"}:
                 parts = _split_bar(v)
@@ -620,6 +638,25 @@ def parse_extended_diagram(variant, body_text):
                     node["body"] = parts[2]
             levels.append(node)
         data["levels"] = levels
+    elif variant in {"bar", "dot"}:
+        rows, dec = [], 0
+        for idx, (_, parts, acc) in enumerate(items):
+            node = base(acc)
+            node["label"] = parts[0]
+            vals = []
+            for j, raw_v in enumerate(parts[1:]):
+                v, d = _chart_number(raw_v, f"{path}.items[{idx}].values[{j}]")
+                vals.append(v)
+                dec = max(dec, d)
+            node["values"] = vals
+            rows.append(node)
+        data["items"] = rows
+        if "decimals" in data:
+            if not re.match(r"^\d$", str(data["decimals"])):
+                raise ValueError(f"{path}.decimals: expected one digit 0-9")
+            data["decimals"] = int(data["decimals"])
+        else:
+            data["decimals"] = min(dec, 3)
     elif variant == "venn":
         sets = []
         for _, parts, acc in items:
@@ -668,6 +705,8 @@ def _validate_extended(data, limits, path):
         "funnel": ({"levels"}, set()),
         "pyramid": ({"levels"}, set()),
         "venn": ({"sets"}, {"center_label"}),
+        "bar": ({"items", "decimals"}, {"series", "unit", "total"}),
+        "dot": ({"items", "decimals", "series"}, {"unit"}),
     }
     req_v, opt_v = variant_fields[variant]
     allowed = {"type", "width", "variant", "eyebrow", "title", "level", "caption"} | req_v | opt_v
@@ -787,6 +826,35 @@ def _validate_extended(data, limits, path):
             _require_str(lv, "title", L["band_title"], lpath)
             _require_str(lv, "value", L["band_value"], lpath, required=False)
             _require_str(lv, "body", L["band_body"], lpath, required=False)
+
+    elif variant in {"bar", "dot"}:
+        rows = data["items"]
+        _ext_count(rows, L["chart_rows_min"], L["chart_rows_max"], f"{path}.items", "rows")
+        _ext_objects(rows, f"{path}.items", {"label", "values", "accent"}, ("label", "values"))
+        _check_accent_budget(rows, f"{path}.items")
+        series = data.get("series")
+        if variant == "dot":
+            _ext_count(series, 2, L["dot_series_max"], f"{path}.series", "series (years or states)")
+        elif series is not None:
+            _ext_count(series, 2, L["chart_series_max"], f"{path}.series", "series")
+        if series is not None:
+            _ext_strlist(series, L["chart_series_name"], f"{path}.series")
+        n_vals = len(series) if series else 1
+        for idx, r in enumerate(rows):
+            rpath = f"{path}.items[{idx}]"
+            _require_str(r, "label", L["chart_label"], rpath)
+            vals = r["values"]
+            if (not isinstance(vals, list) or len(vals) != n_vals
+                    or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals)):
+                raise ValueError(f"{rpath}.values: expected {n_vals} number(s) after the label (one per series)")
+        if not any(v for r in rows for v in r["values"]):
+            raise ValueError(f"{path}.items: all values are zero; nothing to plot")
+        _require_str(data, "unit", L["chart_unit"], path, required=False)
+        _require_str(data, "total", L["chart_series_name"], path, required=False)
+        if data.get("total") and not series:
+            raise ValueError(f"{path}.total: a net-total marker needs 'series:' (stacked bars)")
+        if not isinstance(data["decimals"], int) or not 0 <= data["decimals"] <= 9:
+            raise ValueError(f"{path}.decimals: expected an integer 0-9")
 
     elif variant == "venn":
         sets = data["sets"]
@@ -1565,6 +1633,11 @@ class DiagramFlowable(Flowable):
             per = min(extra / n, detail["row_h"] * 0.5)
             detail["row_h"] += per
             return detail, per * n
+        if variant in {"bar", "dot"}:
+            n = len(detail["rows"])
+            per = min(extra / n, detail["row_h"] * 0.6)
+            detail["row_h"] += per
+            return detail, per * n
         if variant == "compare":
             rows = detail["rows"]
             per = min(extra / len(rows), 0.4 * min(r["h"] for r in rows))
@@ -1684,6 +1757,270 @@ class DiagramFlowable(Flowable):
             bw = (t["end"] - t["start"] + 1) * col_w - 5.0 * S
             col = dp["accent"] if acc else dp["muted"]
             _draw_box(canvas, bx, rb + (row_h - detail["bar_h"]) / 2.0, bw, detail["bar_h"], col, col, 0.1)
+
+    # ── Variant 14/15: bar · dot (quantitative charts) ──────────────────────
+    # Colors come from the theme only: primary (positive / series 1 / latest),
+    # accent (negative / series 2 / focal row), soft (series 3), rule (grid, path).
+
+    def _chart_fmt(self, v, signed=False, unit=True):
+        d = self.data["decimals"]
+        body = f"{abs(v):,.{d}f}"
+        if float(body.replace(",", "")) == 0:
+            sign = ""
+        elif v < 0:
+            sign = "\u2212"
+        else:
+            sign = "+" if signed else ""
+        return sign + body + (self.data.get("unit", "") if unit else "")
+
+    @staticmethod
+    def _nice_ticks(lo, hi):
+        span = (hi - lo) or abs(hi) or 1.0
+        raw = span / 4.0
+        mag = 10 ** math.floor(math.log10(raw))
+        step = next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw - 1e-12)
+        t0, t1 = math.floor(lo / step + 1e-9) * step, math.ceil(hi / step - 1e-9) * step
+        dec = 0
+        while dec < 6 and abs(round(step * 10 ** dec) - step * 10 ** dec) > 1e-6:
+            dec += 1
+        n = int(round((t1 - t0) / step))
+        return [t0 + i * step for i in range(n + 1)], dec
+
+    def _chart_colors(self):
+        dp = self.dp
+        return [self.tokens["color"]["primary"], dp["accent"], dp["soft"]]
+
+    def _measure_chart(self, inner_w, variant):
+        S, xs, d = self._S, self.xs, self.data
+        rows_in = d["items"]
+        series = d.get("series")
+        val_font, val_size = "DS-Semibold", xs["chip"].fontSize
+        tick_size = xs["axis"].fontSize
+        signed = any(v < 0 for r in rows_in for v in r["values"])
+
+        # row labels: wrap to at most 2 lines inside the label column
+        nat = max(pdfmetrics.stringWidth(r["label"], "DS-Bold", xs["title_sm"].fontSize) for r in rows_in)
+        label_w = min(nat + 2.0, inner_w * 0.30)
+        rows, lab_h = [], 0.0
+        for idx, r in enumerate(rows_in):
+            p = _para(r["label"], xs["title_sm"] if r.get("accent") else xs["cell"])
+            h = _wrap_h(p, label_w)
+            if h > p.style.leading * 2 + 0.1:
+                raise ValueError(f"diagram({variant}).items[{idx}].label: '{r['label']}' needs more than 2 lines; shorten it")
+            lab_h = max(lab_h, h)
+            vals = r["values"]
+            if variant == "dot":
+                text = f"{self._chart_fmt(vals[0], unit=False)} \u2192 {self._chart_fmt(vals[-1])}"
+                side, lo_r, hi_r = "right", min(vals), max(vals)
+            else:
+                pos = sum(v for v in vals if v > 0)
+                neg = sum(v for v in vals if v < 0)
+                net = sum(vals)
+                text = self._chart_fmt(net, signed=signed)
+                side = "right" if (pos > 0 or (net == 0 and neg == 0)) else "left"
+                lo_r, hi_r = min(neg, net, 0.0), max(pos, net, 0.0)
+            rows.append({"r": r, "p": p, "h": h, "text": text, "side": side, "lo": lo_r, "hi": hi_r})
+
+        lo = min(0.0, min(x["lo"] for x in rows))
+        hi = max(0.0, max(x["hi"] for x in rows))
+        ticks, tick_dec = self._nice_ticks(lo, hi)
+        lo, hi = ticks[0], ticks[-1]
+
+        def tw(text):
+            return pdfmetrics.stringWidth(text, val_font, val_size)
+
+        lab_gap = 4.0 * S
+        right_m = max([tw(x["text"]) + lab_gap for x in rows if x["side"] == "right"] or [0.0])
+        left_m = max([tw(x["text"]) + lab_gap for x in rows if x["side"] == "left"] or [0.0])
+        gap = 10.0 * S
+        plot_x = label_w + gap + left_m
+        plot_w = inner_w - plot_x - right_m - 2.0 * S
+        if plot_w < inner_w * 0.35:
+            raise ValueError(f"diagram({variant}): labels leave too little room for the bars; shorten labels or values")
+
+        # legend: series swatches (+ net total marker)
+        legend = []
+        if variant == "dot":
+            for i, name in enumerate(series):
+                kind = "ring" if i == 0 else ("fill" if i == len(series) - 1 else "small")
+                legend.append((kind, name))
+        elif series:
+            cols = self._chart_colors()
+            legend = [("swatch:" + cols[i], name) for i, name in enumerate(series)]
+            if d.get("total"):
+                legend.append(("net", d["total"]))
+        leg_h = xs["axis"].leading if legend else 0.0
+        leg_gap = 6.0 * S if legend else 0.0
+
+        bar_h = 9.0 * S
+        row_h = max(lab_h, bar_h) + 2 * 4.0 * S
+        tick_gap = 4.0 * S
+        total = leg_h + leg_gap + row_h * len(rows) + tick_gap + tick_size * 1.2
+        return total, {
+            "rows": rows, "row_h": row_h, "bar_h": bar_h, "label_w": label_w, "plot_x": plot_x,
+            "plot_w": plot_w, "lo": lo, "hi": hi, "ticks": ticks, "tick_dec": tick_dec,
+            "legend": legend, "leg_h": leg_h, "leg_gap": leg_gap, "tick_gap": tick_gap,
+            "val_font": val_font, "val_size": val_size, "tick_size": tick_size, "lab_gap": lab_gap,
+        }
+
+    def _measure_bar(self, inner_w):
+        return self._measure_chart(inner_w, "bar")
+
+    def _measure_dot(self, inner_w):
+        return self._measure_chart(inner_w, "dot")
+
+    def _chart_frame(self, canvas, x0, body_top, det):
+        """Legend, grid, ticks and zero line. Returns (x_of, rows_top)."""
+        dp, S, xs = self.dp, self._S, self.xs
+        lo, hi = det["lo"], det["hi"]
+        px, pw = x0 + det["plot_x"], det["plot_w"]
+
+        def x_of(v):
+            return px + (v - lo) / (hi - lo) * pw
+
+        if det["legend"]:
+            lx, ly = x0, body_top - det["leg_h"] * 0.78
+            canvas.saveState()
+            canvas.setFont("DS-Semibold", xs["axis"].fontSize)
+            for kind, name in det["legend"]:
+                cy = ly + xs["axis"].fontSize * 0.33
+                canvas.setLineWidth(1.0)
+                if kind.startswith("swatch:"):
+                    canvas.setFillColor(_hex(kind.split(":", 1)[1]))
+                    canvas.roundRect(lx, cy - 3.2 * S, 6.4 * S, 6.4 * S, 1.2 * S, stroke=0, fill=1)
+                elif kind == "net":
+                    self._chart_dot(canvas, lx + 3.2 * S, cy, 2.6 * S, dp["ink"], self.white)
+                elif kind == "ring":
+                    canvas.setFillColor(_hex(self.white))
+                    canvas.setStrokeColor(_hex(dp["muted"]))
+                    canvas.circle(lx + 3.2 * S, cy, 2.8 * S, stroke=1, fill=1)
+                elif kind == "small":
+                    canvas.setFillColor(_hex(dp["rule"]))
+                    canvas.circle(lx + 3.2 * S, cy, 1.8 * S, stroke=0, fill=1)
+                else:
+                    self._chart_dot(canvas, lx + 3.2 * S, cy, 3.0 * S, self.tokens["color"]["primary"], self.white)
+                canvas.setFillColor(_hex(dp["soft"]))
+                canvas.drawString(lx + 9.5 * S, ly, name)
+                lx += 9.5 * S + pdfmetrics.stringWidth(name, "DS-Semibold", xs["axis"].fontSize) + 12.0 * S
+            canvas.restoreState()
+
+        rows_top = body_top - det["leg_h"] - det["leg_gap"]
+        rows_bot = rows_top - det["row_h"] * len(det["rows"])
+        for t in det["ticks"]:
+            _draw_line(canvas, x_of(t), rows_bot, x_of(t), rows_top, _blend(dp["rule"], self.white, 0.35), 0.5)
+        canvas.saveState()
+        canvas.setFont("DS-Semibold", det["tick_size"])
+        canvas.setFillColor(_hex(dp["soft"]))
+        ty = rows_bot - det["tick_gap"] - det["tick_size"]
+        for i, t in enumerate(det["ticks"]):
+            txt = f"{abs(t):,.{det['tick_dec']}f}"
+            if t < 0 and float(txt.replace(",", "")) != 0:
+                txt = "\u2212" + txt
+            if i == len(det["ticks"]) - 1 and self.data.get("unit"):
+                txt += self.data["unit"]
+            canvas.drawCentredString(x_of(t), ty, txt)
+        canvas.restoreState()
+        _draw_line(canvas, x_of(0.0), rows_bot, x_of(0.0), rows_top, dp["muted"], 0.9)
+        return x_of, rows_top
+
+    @staticmethod
+    def _chart_dot(canvas, cx, cy, r, fill_hex, ring_hex, ring_w=1.0):
+        canvas.saveState()
+        canvas.setFillColor(_hex(fill_hex))
+        canvas.setStrokeColor(_hex(ring_hex))
+        canvas.setLineWidth(ring_w)
+        canvas.circle(cx, cy, r, stroke=1, fill=1)
+        canvas.restoreState()
+
+    def _chart_label(self, canvas, det, row, x_end, cy):
+        canvas.saveState()
+        canvas.setFont(det["val_font"], det["val_size"])
+        canvas.setFillColor(_hex(self.dp["ink"]))
+        ty = cy - det["val_size"] * 0.34
+        if row["side"] == "right":
+            canvas.drawString(x_end + det["lab_gap"], ty, row["text"])
+        else:
+            canvas.drawRightString(x_end - det["lab_gap"], ty, row["text"])
+        canvas.restoreState()
+
+    def _draw_bar(self, canvas, x0, body_top, det):
+        dp, S = self.dp, self._S
+        x_of, rows_top = self._chart_frame(canvas, x0, body_top, det)
+        cols = self._chart_colors()
+        stacked = bool(self.data.get("series"))
+        diverging = any(v < 0 for row in det["rows"] for v in row["r"]["values"])
+        bh, rh = det["bar_h"], det["row_h"]
+        seam = 0.8 * S
+        for idx, row in enumerate(det["rows"]):
+            r = row["r"]
+            cy = rows_top - idx * rh - rh / 2.0
+            row["p"].drawOn(canvas, x0, cy - row["h"] / 2.0)
+            pos_end = neg_end = 0.0
+            for j, v in enumerate(r["values"]):
+                if v == 0:
+                    continue
+                if stacked:
+                    color = cols[j]
+                elif diverging:
+                    color = cols[0] if v > 0 else cols[1]
+                else:
+                    color = cols[1] if r.get("accent") else cols[0]
+                start = pos_end if v > 0 else neg_end
+                end = start + v
+                if v > 0:
+                    pos_end = end
+                else:
+                    neg_end = end
+                xa, xb = sorted((x_of(start), x_of(end)))
+                if start != 0:  # white seam between stacked segments
+                    if v > 0:
+                        xa += seam
+                    else:
+                        xb -= seam
+                if xb - xa <= 0.2:
+                    continue
+                canvas.saveState()
+                canvas.setFillColor(_hex(color))
+                canvas.roundRect(xa, cy - bh / 2.0, xb - xa, bh, min(1.4 * S, (xb - xa) / 2.0), stroke=0, fill=1)
+                canvas.restoreState()
+            net = sum(r["values"])
+            if stacked and self.data.get("total"):
+                self._chart_dot(canvas, x_of(net), cy, 2.6 * S, dp["ink"], self.white)
+            x_end = x_of(max(pos_end, 0.0)) if row["side"] == "right" else x_of(neg_end)
+            if row["side"] == "right" and stacked and self.data.get("total"):
+                x_end = max(x_end, x_of(net) + 2.6 * S)
+            self._chart_label(canvas, det, row, x_end, cy)
+
+    def _draw_dot(self, canvas, x0, body_top, det):
+        dp, S = self.dp, self._S
+        x_of, rows_top = self._chart_frame(canvas, x0, body_top, det)
+        primary = self.tokens["color"]["primary"]
+        rh = det["row_h"]
+        for idx, row in enumerate(det["rows"]):
+            r = row["r"]
+            vals = r["values"]
+            cy = rows_top - idx * rh - rh / 2.0
+            row["p"].drawOn(canvas, x0, cy - row["h"] / 2.0)
+            canvas.saveState()
+            canvas.setStrokeColor(_hex(dp["rule"]))
+            canvas.setLineWidth(1.8 * S)
+            canvas.setLineCap(1)
+            canvas.line(x_of(min(vals)), cy, x_of(max(vals)), cy)
+            canvas.restoreState()
+            for v in vals[1:-1]:
+                canvas.saveState()
+                canvas.setFillColor(_hex(_blend(dp["rule"], dp["muted"], 0.35)))
+                canvas.circle(x_of(v), cy, 1.8 * S, stroke=0, fill=1)
+                canvas.restoreState()
+            canvas.saveState()
+            canvas.setFillColor(_hex(self.white))
+            canvas.setStrokeColor(_hex(dp["muted"]))
+            canvas.setLineWidth(1.1 * S)
+            canvas.circle(x_of(vals[0]), cy, 2.8 * S, stroke=1, fill=1)
+            canvas.restoreState()
+            self._chart_dot(canvas, x_of(vals[-1]), cy, 3.0 * S, dp["accent"] if r.get("accent") else primary,
+                            self.white, 0.8 * S)
+            self._chart_label(canvas, det, row, x_of(max(vals)) + 3.0 * S, cy)
 
     # ── Variant 8: quadrant ─────────────────────────────────────────────────
 

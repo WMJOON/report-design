@@ -1,6 +1,6 @@
 ---
 name: report-design
-description: Transform Markdown (.md) files — including DDS-rendered Markdown with semantic annotations or Obsidian notes — into polished Korean A4 editorial documents and 16:9 presentation slides (with 1920x1080 PNG export) using orthogonal Turtle (.ttl) layout and theme files plus native diagram-design style vector diagrams (steps, boundary, pipeline, layers, cycle, timeline, gantt, quadrant, compare, tree, funnel, pyramid, venn). Use when converting a Markdown document into a structured A4 report/coursebook with hierarchical headings or a 16:9 slide deck with per-slide headlines and vector diagrams, or customizing color/font themes in TTL.
+description: Transform Markdown (.md) files — including DDS-rendered Markdown with semantic annotations or Obsidian notes — into polished Korean A4 editorial documents and 16:9 presentation slides (with 1920x1080 PNG export) using orthogonal Turtle (.ttl) layout and theme files plus native diagram-design style vector diagrams (steps, boundary, pipeline, layers, cycle, timeline, gantt, quadrant, compare, tree, funnel, pyramid, venn) and native bar/dot charts in theme colors. Use when converting a Markdown document into a structured A4 report/coursebook with hierarchical headings or a 16:9 slide deck with per-slide headlines and vector diagrams, or customizing color/font themes in TTL.
 ---
 
 # Report Design (`report-design`)
@@ -23,7 +23,7 @@ Take a Markdown (`.md`) file as the source of truth — whether a plain Obsidian
    - **Document mode (`--layout document`)**: Maintain strict heading hierarchy (`#` once or frontmatter `title`, then `##` → `###` → `####`). `#####`/`######` render as H4. In table cells, `<br>` (also `<br/>`, `<br />`) breaks the line.
    - **Slide mode (`--layout slide`)**: Separate slides with `---`. Give **every slide** one crisp `#` or `##` headline (optionally `EYEBROW :: 슬라이드 헤드라인`), use `###` only for secondary subheads, and keep **one diagram per slide**.
    - Insert concise ```` ```diagram <variant> ```` (`steps`, `boundary`, `pipeline`, `layers`, `cycle`) and ```` ```metrics ```` blocks only where visual topology beats prose. Reserve focal accent (`*`) for **at most 1–2 nodes per diagram**. See [references/markdown-guide.md](references/markdown-guide.md) and [references/diagram-grammar.md](references/diagram-grammar.md).
-   - Extended native variants (same block form, A4 and 16:9): `timeline` (milestones), `gantt` (task bars over column ticks), `quadrant` (2×2 with axis labels), `compare` (2–4 options × criteria cards), `tree` (org chart, 3 levels), `funnel`, `pyramid`, `venn` (2–3 sets). Syntax and limits: [references/markdown-guide.md §5](references/markdown-guide.md); over-limit items or overflowing text stop the render with the offending path.
+   - Extended native variants (same block form, A4 and 16:9): `timeline` (milestones), `gantt` (task bars over column ticks), `quadrant` (2×2 with axis labels), `compare` (2–4 options × criteria cards), `tree` (org chart, 3 levels), `funnel`, `pyramid`, `venn` (2–3 sets), and charts `bar` (simple, diverging when values are negative, stacked with `series:` and optional `total:` net dot) and `dot` (one value per row at 2–4 points in time). Use `bar`/`dot` instead of matplotlib images so charts share the theme colors and fonts. Syntax and limits: [references/markdown-guide.md §5](references/markdown-guide.md); over-limit items or overflowing text stop the render with the offending path.
 3. **Render with `scripts/render_md.py`**:
    - **Python environment**: if `.venv/bin/python` exists in this skill folder, run the script with it (`.venv/bin/python scripts/render_md.py ...`). Otherwise use the `uv run --with ...` form below. To create the venv once: `bash scripts/setup_venv.sh` (Python 3.10+, installs `requirements.txt`; `--force` rebuilds).
    ```bash
@@ -61,7 +61,7 @@ When the input `.md` was rendered by `document-design-system` (`scripts/render.p
 ## References & Examples
 
 Load only the reference needed for the current task:
-- [assets/ontology/data-visualization.ttl](assets/ontology/data-visualization.ttl) — RDF/OWL catalog mapping 18 visualization types (13 `native`, 5 `diagram-design` template references)
+- [assets/ontology/data-visualization.ttl](assets/ontology/data-visualization.ttl) — RDF/OWL catalog mapping 19 visualization types (15 `native`, 4 `diagram-design` template references)
 - [references/markdown-guide.md](references/markdown-guide.md) — Markdown syntax, `columns 2|3`, `grid 2x2`, image embedding, and `{layout, theme}.ttl` rules
 - [references/diagram-grammar.md](references/diagram-grammar.md) — exact DSL syntax for `steps`, `boundary`, `pipeline`, `layers`, `cycle`, `timeline`, `gantt`, `quadrant`, `compare`, `tree`, `funnel`, `pyramid`, `venn`
 - [references/diagram-catalog.md](references/diagram-catalog.md) — `diagram-design` selection matrix and 20 copy-paste recipes
@@ -69,4 +69,4 @@ Load only the reference needed for the current task:
 - [references/theme-customization.md](references/theme-customization.md) — custom `.ttl` color/font theme presets and WCAG rules
 - [references/dds-integration.md](references/dds-integration.md) — DDS `<!-- dds {...} -->` semantic promotion & Obsidian syntax mapping
 
-Keep bundled examples (`examples/sample-handbook.md`, `sample-slides.md`, `sample-architecture-rfc.md`, `sample-weekly-brief.md`) explicitly fictional and free of real client, company, product, project, or strategy content.
+Keep bundled examples (`examples/sample-handbook.md`, `sample-slides.md`, `sample-architecture-rfc.md`, `sample-weekly-brief.md`, `sample-diagrams-extended.md`, `sample-charts.md`) explicitly fictional and free of real client, company, product, project, or strategy content.

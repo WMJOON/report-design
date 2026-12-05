@@ -54,3 +54,19 @@
 | Page 1 · 9열 비교표 + 세로 병합 | Page 2 · 같은 머리글 표 2개 칼럼 폭 정렬 |
 | :---: | :---: |
 | ![Landscape Page 1](samples/sample-landscape-a4-1.png) | ![Landscape Page 2](samples/sample-landscape-a4-2.png) |
+
+---
+
+## 6. 네이티브 차트 `bar` · `dot` (A4 [PDF](samples/sample-charts-a4.pdf), 16:9 [PDF](samples/sample-charts-16x9.pdf))
+
+- ```` ```diagram bar ````: 단순 막대(강조 `*` 막대만 강조색), 음수가 있으면 양방향, `series:`로 2~3개 성분을 쌓고 `total:`로 순합계 점을 찍습니다.
+- ```` ```diagram dot ````: 항목마다 2~4개 시점의 값을 한 축에 놓습니다(빈 원 = 첫 시점, 채운 점 = 마지막 시점).
+- 색은 테마 TTL의 주색·강조색·보조색만 쓰고, 글꼴도 본문과 같습니다. 원본: `skills/report-design/examples/sample-charts.md`
+
+| A4 Page 1 · Simple + Diverging bar | A4 Page 2 · Stacked bar + Dot |
+| :---: | :---: |
+| ![Charts A4 Page 1](samples/sample-charts-a4-1.png) | ![Charts A4 Page 2](samples/sample-charts-a4-2.png) |
+
+| Slide 4 · Stacked bar + 순증감 점 | Slide 5 · Dot (2097 → 2099) |
+| :---: | :---: |
+| ![Charts Slide 4](samples/sample-charts-16x9-4.png) | ![Charts Slide 5](samples/sample-charts-16x9-5.png) |

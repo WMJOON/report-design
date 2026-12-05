@@ -154,7 +154,7 @@ dv:Funnel a dv:MatrixHierarchy ;
     dv:recommendedMaxItems 6 ;
     dv:whenToUse "Narrowing conversion or filtering stages with an optional value per stage."@en .
 
-# 3. Quantitative Charts (gantt native; others via diagram-design templates) ---
+# 3. Quantitative Charts (gantt, bar, dot native; others via diagram-design templates) ---
 
 dv:Radar a dv:QuantitativeChart ;
     skos:prefLabel "Radar / Spider Chart"@en , "레이더 차트"@ko ;
@@ -168,11 +168,18 @@ dv:Radar a dv:QuantitativeChart ;
 dv:BarChart a dv:QuantitativeChart ;
     skos:prefLabel "Bar Chart"@en , "막대 차트"@ko ;
     dv:fenceKeyword "bar" ;
-    dv:renderEngine "diagram-design" ;
-    dv:diagramDesignRef "references/type-bar.md" ;
+    dv:renderEngine "native" ;
     dv:maxAccents 2 ;
-    dv:recommendedMaxItems 10 ;
-    dv:whenToUse "Categorical quantitative comparison with horizontal bars and exact values."@en .
+    dv:recommendedMaxItems 12 ;
+    dv:whenToUse "Categorical quantitative comparison with horizontal bars and exact values; negative values switch to a diverging layout, 'series:' stacks 2-3 components with an optional net-total dot."@en .
+
+dv:DotPlot a dv:QuantitativeChart ;
+    skos:prefLabel "Dot Plot (period comparison)"@en , "점 차트(기간 비교)"@ko ;
+    dv:fenceKeyword "dot" ;
+    dv:renderEngine "native" ;
+    dv:maxAccents 2 ;
+    dv:recommendedMaxItems 12 ;
+    dv:whenToUse "Each row's value at 2-4 points in time (shares, rates) on one axis: hollow first, filled last, path between."@en .
 
 dv:Gantt a dv:QuantitativeChart ;
     skos:prefLabel "Gantt Schedule"@en , "간트 차트"@ko ;

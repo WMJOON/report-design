@@ -25,6 +25,8 @@ Native ReportLab vector diagrams styled after [cathrynlavery/diagram-design](htt
 | Narrowing conversion stages | ```` ```diagram funnel ```` | 3–6 / 3–4 levels |
 | Foundation-to-apex levels | ```` ```diagram pyramid ```` | 3–5 / 3–4 levels |
 | Overlap of 2–3 domains | ```` ```diagram venn ```` | 2–3 sets |
+| Compare amounts across categories; signed change; a change split into 2–3 components | ```` ```diagram bar ```` | 2–12 / 2–7 rows, 1–3 series |
+| One value per row at 2–4 points in time (share, rate) | ```` ```diagram dot ```` | 2–12 / 2–7 rows, 2–4 series |
 
 ## Variant syntax
 
@@ -207,6 +209,43 @@ center: 제품 리더
 ````
 
 Character limits for variants 6–13 and the shape-fit checks are listed in [markdown-guide.md §5](markdown-guide.md).
+
+### 14. `bar`
+
+Horizontal bars on a shared numeric axis with grid ticks and the value written at each bar end. Each row is `- Label | value` (numbers like `1.41`, `−4.56`, `1,240`; the unit goes in `unit:`, not in the value). Rows are drawn in the order written, so sort them yourself.
+
+- **Simple**: all values ≥ 0 → bars in the theme `primaryColor`; a trailing ` *` turns that bar `diagramAccent` (at most 2).
+- **Diverging**: any negative value → a zero line, increases in `primaryColor` to the right, decreases in `diagramAccent` to the left, values signed (`+310억`, `−240억`). ` *` then only bolds the row label, because color already encodes the sign.
+- **Stacked**: `series: A | B` (2–3 names) and one value per series per row (`- Label | a | b`). Positive parts stack right of zero, negative parts left; series colors are `primaryColor`, `diagramAccent`, `diagramSoft` in that order. `total: 순증감` adds a dark dot at each row's sum and a legend entry; the value label shows the sum.
+
+`decimals:` fixes the decimal places (default: the most written in any value, max 3). The last tick carries the unit.
+
+````markdown
+```diagram bar
+eyebrow: DECOMPOSITION · 증감 = 시장 효과 + 점유 효과
+series: 시장 효과 | 점유 효과
+total: 순증감
+unit: 억
+- 클라우드 | 120 | 190
+- 하드웨어 | 70 | -310
+```
+````
+
+### 15. `dot`
+
+Period comparison on one axis: `series:` names 2–4 points in time, each row gives one value per series. The first value is a hollow ring (`diagramMuted`), middle values small `diagramRule` dots, the last a filled `primaryColor` dot (`diagramAccent` for a ` *` row), joined by a rule-colored path. The row label at right reads `first → last` with the unit.
+
+````markdown
+```diagram dot
+eyebrow: SHARE · 사업부 매출 비중 2097 → 2099
+series: 2097 | 2098 | 2099
+unit: %
+- 하드웨어 | 46.0 | 38.5 | 31.2 *
+- 클라우드 | 18.0 | 24.0 | 29.5
+```
+````
+
+Charts use only theme colors and never one color per category; if you need more than 3 stacked components, use a table. Example: `examples/sample-charts.md`.
 
 ## 16:9 Slide Mode (`--layout slide`)
 
