@@ -9,6 +9,8 @@ Both are written in points at the final content width, so text sizes follow the 
 The SVG is embedded through the same svglib path as `![...](x.svg)` images.
 """
 import re
+
+import font_metrics
 from xml.sax.saxutils import escape
 
 SVG_DIAGRAM_VARIANTS = {"architecture", "schema", "process"}
@@ -62,7 +64,7 @@ def _parse_common_kv(line, data, keys):
 
 MAX_KINDS = 6
 MAX_CHIP = 4
-GLYPH_MID = 0.395  # em above the baseline where Noto Sans KR caps/digits/Hangul bodies are centred (measured from the font)
+GLYPH_MID = 0.395  # default chip text centre (em above the baseline, Noto Sans KR); real value comes from font_metrics
 TITLE_DESC_GAP = 0.54  # em of the title size left clear between a title and the description under it (the architecture ratio)
 VIZ_NAMES = ("rose", "orange", "amber", "green", "teal", "blue", "violet", "magenta")  # theme visualization palette (face/line/band)
 MUTED_TEXT = "#4F5D75"
@@ -385,8 +387,10 @@ class _Svg:
 
     def chip_text(self, cx, top, h, t, size, fill, bold=False):
         """Text vertically centred in a box (top, h): Noto Sans KR caps/digits and Hangul bodies both centre about
-        0.37em above the baseline, so the baseline sits 0.37em below the box centre (equal space above and below)."""
-        self.text(cx, top + h / 2 + GLYPH_MID * size, t, size, fill, bold=bold, anchor="middle")
+        about the same height above the baseline; the exact centre is read from the font file (font_metrics) so any
+        theme font centres its chip letters, and the baseline sits that far below the box centre."""
+        mid = font_metrics.registered_font_mid("DS-Bold" if bold else "DS-Regular", t)  # read from the theme font file
+        self.text(cx, top + h / 2 + mid * size, t, size, fill, bold=bold, anchor="middle")
 
     def chip(self, x, y, t, color):
         size = self.s["chip"]

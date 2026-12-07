@@ -20,6 +20,7 @@ def check(name, ok, detail=""):
 
 
 import svg_diagrams as sd  # noqa: E402
+import font_metrics as fm  # noqa: E402
 
 # Noto Sans KR: caps/digits 0..0.733em, Hangul body -0.077..0.827em (measured with fontTools)
 CAP, HAN_LO, HAN_HI = 0.733, -0.077, 0.827
@@ -37,6 +38,50 @@ arch_ratio = arch_gap / s["title"]
 proc_d = (0.35 * s["body"] + 0.85 * s["label"]) + ((sd.TITLE_DESC_GAP + 0.077) * s["body"] + 0.827 * s["label"]) - (0.35 * s["body"] + 0.85 * s["label"])
 proc_gap = proc_d - 0.077 * s["body"] - 0.827 * s["label"]
 check("process title->description gap ratio matches architecture (+-0.03em)", abs(proc_gap / s["body"] - arch_ratio) <= 0.03, (proc_gap / s["body"], arch_ratio))
+
+
+# font metrics are read from the font file (no hard-coded Noto value)
+import contextlib
+import io
+import os
+import tempfile as _tf
+try:
+    import reportlab  # noqa: F401
+    have_rl = True
+except ImportError:
+    have_rl = False
+if not have_rl:
+    print("SKIP font metric checks (reportlab not importable in this python; run with the skill .venv)")
+else:
+    noto = Path.home() / "Library/Fonts/NotoSansKR-Bold.ttf"
+    vera = Path(reportlab.__file__).parent / "fonts" / "Vera.ttf"
+    if noto.exists():
+        v = fm.text_mid_em(noto, "CUS")
+        check("Noto Sans KR caps centre is about 0.395 em (the calibrated value)", abs(v - 0.395) <= 0.01, v)
+        check("Noto Sans KR Hangul centre read too", abs(fm.text_mid_em(noto, "고객") - 0.395) <= 0.02)
+    else:
+        print("SKIP Noto Sans KR value check (font not installed)")
+    vv = fm.text_mid_em(vera, "CUS")
+    check("another font (Vera) gives a different centre than the default", abs(vv - fm.DEFAULT_MID) > 0.003 and 0.3 < vv < 0.5, vv)
+    boxes = fm.glyph_boxes(vera, "H")
+    check("glyph box of H in Vera is read from the glyf table (yMin 0, yMax about 0.73)", abs(boxes["H"][0]) < 0.01 and 0.7 < boxes["H"][1] < 0.76, boxes)
+    no_hangul = fm.group_mids(vera)
+    check("Vera has capitals but no Hangul; Hangul text falls back to the capitals centre", no_hangul[0] is not None and no_hangul[1] is None
+          and fm.text_mid_em(vera, "고객") == fm.text_mid_em(vera, "CUS"))
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        miss = fm.text_mid_em("/nonexistent/font.ttf", "CUS")
+    check("missing font file falls back to the default with a warning", miss == fm.DEFAULT_MID and "font file not found" in err.getvalue(), err.getvalue())
+    bad = Path(tempfile.mkdtemp()) / "bad.ttf"
+    bad.write_bytes(b"not a font")
+    with contextlib.redirect_stderr(io.StringIO()):
+        check("unreadable font file falls back to the default", fm.text_mid_em(bad, "CUS") == fm.DEFAULT_MID)
+    try:
+        fm.glyph_boxes("/nonexistent/font.ttf", "H")
+        check("glyph_boxes on a missing file raises FontMetricsError", False)
+    except fm.FontMetricsError:
+        check("glyph_boxes on a missing file raises FontMetricsError", True)
+    check("an unregistered font name uses the default", fm.registered_font_mid("DS-NoSuchFace", "CUS") == fm.DEFAULT_MID)
 
 # pixel check on a rendered synthetic process (300 dpi)
 try:

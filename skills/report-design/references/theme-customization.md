@@ -84,3 +84,7 @@ uv run --with reportlab --with pypdf --with rdflib python3 scripts/render_md.py 
   --theme /path/to/my-brand.ttl \
   --output /path/to/output.pdf
 ```
+
+## 폰트 추가와 칩 글자 세로 중심
+
+`rd:fontFamily`는 `scripts/ttl_loader.py`의 `FONT_PROFILES`(regular/semibold/bold 파일 이름)에 있는 폰트만 쓸 수 있다. 폰트를 추가하려면 거기에 프로필 한 줄을 넣고 TrueType(glyf) 파일을 `--font-dir`에 둔다. 다이어그램 칩 안 글자의 세로 중심은 상수가 아니라 **폰트 파일에서 직접 읽은 글자 몸 범위**(`scripts/font_metrics.py`: 대문자·숫자와 한글 대표 글리프의 yMin/yMax, 추가 의존성 없음)로 계산하므로 새 폰트도 자동 보정된다. 확인: `python3 -c "import sys; sys.path.insert(0,'scripts'); import font_metrics as f; print(f.text_mid_em('/path/Font-Bold.ttf','CUS'))"`로 값을 보고(Noto Sans KR ≈ 0.395em), 샘플을 300dpi로 렌더해 칩 위·아래 여백 차가 ±1px인지 본다(`tests/test_text_metrics.py`의 측정 방식). 파일을 읽을 수 없거나 샘플 글리프가 없으면 기본값 0.395em으로 돌아가며 경고가 한 번 출력된다.
