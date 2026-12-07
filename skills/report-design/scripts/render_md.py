@@ -1125,7 +1125,23 @@ def _keep_with_next(flowable):
     return flowable
 
 
-def _glue_headings(story, glue_figures=False):
+GLUE_FILL_LIMIT = 0.88  # a heading+paragraph+figure group taller than this share of a page is not glued
+
+
+def _flow_height(flowables, width, avail_h):
+    """Stacked height of flowables (heights plus inter-flowable spacing), measured without a canvas."""
+    total, prev_after = 0.0, 0.0
+    for idx, f in enumerate(flowables):
+        _, h = f.wrap(width, avail_h)
+        if isinstance(f, KeepTogether):
+            h = f._H
+        before = f.getSpaceBefore() if idx else 0.0
+        total += h + max(before, prev_after)
+        prev_after = f.getSpaceAfter()
+    return total
+
+
+def _glue_headings(story, glue_figures=False, width=None, page_h=None):
     """Merge each run of heading flowables with the next block into one KeepTogether.
 
     ReportLab's keepWithNext cannot chain KeepTogether containers (_ktAllow rejects them),
@@ -1157,9 +1173,12 @@ def _glue_headings(story, glue_figures=False):
                     spacer, j = story[j], j + 1
                 if j < n and getattr(story[j], "_rd_fig", False):
                     fig = story[j]
-                    group.extend([spacer] if spacer is not None else [])
-                    group.extend(fig._content if isinstance(fig, KeepTogether) else [fig])
-                    i = j + 1
+                    extra = ([spacer] if spacer is not None else []) + (fig._content if isinstance(fig, KeepTogether) else [fig])
+                    # Only glue when the whole group leaves clear room on a page; a group that fills (or
+                    # overflows) the page would leave a mostly empty page or an orphan one (v0.8.0 behaviour).
+                    if width is None or page_h is None or _flow_height(group + extra, width, page_h) <= page_h * GLUE_FILL_LIMIT:
+                        group.extend(extra)
+                        i = j + 1
         out.append(KeepTogether(group))
     return out
 
@@ -2071,7 +2090,7 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
         _expand_slides_to_fill(story, content_width, frame_height, tokens["growth"]["text_card"])
         story = _fit_slides(story, content_width, frame_height)
     else:
-        story = _keep_sections(_glue_headings(story, glue_figures=not presentation), frame.height - frame.topPadding - frame.bottomPadding)
+        story = _keep_sections(_glue_headings(story, glue_figures=not presentation, width=content_width, page_h=frame.height - frame.topPadding - frame.bottomPadding), frame.height - frame.topPadding - frame.bottomPadding)
     doc.build(story)
 
     reader = PdfReader(str(output_path))

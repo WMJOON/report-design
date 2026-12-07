@@ -6,7 +6,7 @@ Markdown(`.md`) 파일 하나로 **한국어 A4 보고서**와 **16:9 발표 슬
 
 | 16:9 슬라이드 | A4 문서 | A4 가로 |
 | :---: | :---: | :---: |
-| ![슬라이드 예시](docs/samples/sample-slides-16x9-3.png) | ![A4 예시](docs/samples/sample-handbook-a4-1.png) | ![A4 가로 예시](docs/samples/sample-landscape-a4-1.png) |
+| ![슬라이드 예시](docs/samples/sample-slides-16x9-3.png) | ![A4 예시](docs/samples/sample-handbook-a4-1.png) | ![A4 가로 예시](docs/samples/sample-landscape-diagrams-a4-1.png) |
 
 더 많은 출력 예시는 [`docs/` 샘플 모음](docs/README.md)에 있습니다.
 
@@ -115,7 +115,7 @@ uv run --with reportlab --with pypdf --with rdflib python3 skills/report-design/
   - `--table-align section`: 같은 `#`/`##` 절 안에서 칼럼 수가 같고 머리글이 같거나 칼럼별 폭 비율이 비슷한(12% 이내) 표들의 칼럼 폭을 맞춥니다.
   - `--table-grid 12`: 표의 칼럼 경계를 본문 폭을 N칸으로 나눈 격자선에 맞춰, 칼럼 수가 다른 표도 선이 같은 자리에 오게 합니다(2..24, 0은 끔).
 - 세 옵션을 모두 켠 가로 문서 예시: `skills/report-design/.venv/bin/python skills/report-design/scripts/render_md.py -i skills/report-design/examples/sample-landscape-table.md -o sample-landscape-a4.pdf --layout landscape --table-merge auto --table-align section --table-grid 12` ([샘플 PDF](docs/samples/sample-landscape-a4.pdf), [샘플 모음](docs/README.md))
-- 가로 문서에 다이어그램을 넣은 예시: `skills/report-design/examples/sample-landscape-diagrams.md`를 `--layout landscape`로 렌더링하면 `process`(레인 3개·단계 6개)·`architecture`·`compare`·`timeline`·`gantt`가 쪽마다 제목과 함께 놓입니다 ([샘플 PDF](docs/samples/sample-landscape-diagrams-a4.pdf), [샘플 모음](docs/README.md))
+- 가로 문서에 다이어그램을 넣은 예시: `skills/report-design/examples/sample-landscape-diagrams.md`를 `--layout landscape`로 렌더링하면 `process`(레인 3개·단계 8개)·`architecture`·`compare`·`timeline`·`gantt`가 쪽마다 제목과 함께 놓입니다 ([샘플 PDF](docs/samples/sample-landscape-diagrams-a4.pdf), [샘플 모음](docs/README.md))
 
 ### 16:9 슬라이드
 
