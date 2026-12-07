@@ -1041,7 +1041,7 @@ PROCESS_LIMITS = {  # (min, max) per layout
     "document": {"lanes": (2, 5), "steps": (3, 6), "data": 5},
     "presentation": {"lanes": (2, 3), "steps": (3, 8), "data": 5},
     # A4 landscape: ~1.5x the width of portrait but a shorter page -> more steps, one more lane than slides
-    "landscape": {"lanes": (2, 4), "steps": (3, 8), "data": 5},
+    "landscape": {"lanes": (2, 4), "steps": (3, 10), "data": 5},
 }
 _PROC_KEY = re.compile(r"^[A-Za-z0-9]{1,4}$")
 PROCESS_SLIDE_SCALE = 1.0
@@ -1232,22 +1232,172 @@ def _validate_process(data, presentation, orientation="portrait"):
             if a[end] not in seen:
                 raise SvgDiagramError(f"{a['path']}: no node at {a[end][0]},{a[end][1]} (arrow ends must be nodes)")
         (sl, ss), (dl, ds) = a["src"], a["dst"]
-        if ds <= ss and not (sl == dl and ds == ss):
-            raise SvgDiagramError(f"{a['path']}: an arrow must go to a later step (step {ss} -> {ds})")
-        if sl == dl and ds <= ss:
+        if sl == dl and ds == ss:
             raise SvgDiagramError(f"{a['path']}: a node cannot point to itself")
+        if ds < ss or (sl == dl and ds <= ss):
+            raise SvgDiagramError(f"{a['path']}: an arrow must go to a later step (step {ss} -> {ds}); "
+                                  f"arrows between different lanes may also stay in the same step")
         a["focal"] = a["style"] == "focal" or (focal_cell is not None and focal_cell in (a["src"], a["dst"]))
-        # the right-angle route must not cross other nodes
-        r1, r2 = lanes[sl], lanes[dl]
-        if r1 == r2:
-            blockers = [(sl, c) for c in range(ss + 1, ds) if (sl, c) in seen]
+
+
+
+# ---- process connector routing -------------------------------------------------------------------------------
+# An arrow first tries its classic route (right-middle -> target column -> up/down into the card). Only when that
+# route would touch another card does it take a corridor route: out of the source, along the free gaps between the
+# lanes (tracks next to the lane rules) and the free channels between the step columns, into the target card.
+STUB = 6.0  # straight run out of / into a card before the first turn (longer than the arrow head)
+HIT_PAD = 1.5  # clearance kept from other cards
+
+
+def _seg_hits(a, b, rect, pad=0.0):
+    """Does the axis-parallel segment a-b pass through the interior of rect (x, y, w, h) grown by pad?"""
+    x, y, w, h = rect
+    x1, y1, x2, y2 = x - pad, y - pad, x + w + pad, y + h + pad
+    (ax, ay), (bx, by) = a, b
+    if abs(ay - by) < 1e-9:  # horizontal
+        return y1 < ay < y2 and max(min(ax, bx), x1) < min(max(ax, bx), x2) - 1e-9
+    return x1 < ax < x2 and max(min(ay, by), y1) < min(max(ay, by), y2) - 1e-9
+
+
+def path_hits(pts, rects, pad=0.0):
+    """Indices of rects crossed by the polyline."""
+    return [i for i, r in enumerate(rects) if any(_seg_hits(pts[k], pts[k + 1], r, pad) for k in range(len(pts) - 1))]
+
+
+def _simplify(pts):
+    out = []
+    for q in pts:
+        if out and abs(out[-1][0] - q[0]) < 1e-6 and abs(out[-1][1] - q[1]) < 1e-6:
+            continue
+        out.append(q)
+    res = [out[0]]
+    for k in range(1, len(out) - 1):
+        a, b, c = res[-1], out[k], out[k + 1]
+        if (abs(a[0] - b[0]) < 1e-6 and abs(b[0] - c[0]) < 1e-6) or (abs(a[1] - b[1]) < 1e-6 and abs(b[1] - c[1]) < 1e-6):
+            continue
+        res.append(b)
+    res.append(out[-1])
+    return res
+
+
+def _corridor_route(src, dst, others, xs, ys, used, dst_key, head):
+    """Cheapest orthogonal route from src to dst avoiding other cards (grid of channel/track coordinates).
+    Segments of routes already drawn to a different target never overlap; crossing them costs extra; sharing a
+    run with a route to the same target is free (a shared trunk). Returns the point list or None."""
+    import heapq
+    ports_s = [("R", (src["x"] + src["w"], src["y"] + src["h"] / 2), (1, 0), 0.0),
+               ("B", (src["x"] + src["w"] / 2, src["y"] + src["h"]), (0, 1), 5.0),
+               ("T", (src["x"] + src["w"] / 2, src["y"]), (0, -1), 5.0)]
+    ports_d = [("T", (dst["x"] + dst["w"] / 2, dst["y"]), (0, -1), 0.0),
+               ("B", (dst["x"] + dst["w"] / 2, dst["y"] + dst["h"]), (0, 1), 0.0),
+               ("L", (dst["x"], dst["y"] + dst["h"] / 2), (-1, 0), 4.0)]
+    rects = [(o["x"], o["y"], o["w"], o["h"]) for o in others] + [(src["x"], src["y"], src["w"], src["h"]),
+                                                                 (dst["x"], dst["y"], dst["w"], dst["h"])]
+    stub = lambda pt, d: (pt[0] + d[0] * STUB, pt[1] + d[1] * STUB)  # noqa: E731
+    xs, ys = set(xs), set(ys)
+    for _n, pt, d, _c in ports_s + ports_d:
+        q = stub(pt, d)
+        xs.add(round(q[0], 3))
+        ys.add(round(q[1], 3))
+    xs, ys = sorted(xs), sorted(ys)
+    xi = {round(v, 3): i for i, v in enumerate(xs)}
+    yi = {round(v, 3): i for i, v in enumerate(ys)}
+    goals = {}
+    for n, pt, d, c in ports_d:
+        q = stub(pt, d)
+        goals[(xi[round(q[0], 3)], yi[round(q[1], 3)])] = (n, pt, q, c)
+    dirs = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    heap, best, prev = [], {}, {}
+    for n, pt, d, c in ports_s:
+        q = stub(pt, d)
+        st = (xi[round(q[0], 3)], yi[round(q[1], 3)], dirs.index(d))
+        # a stub that already sits inside another card is not usable
+        if any(_seg_hits(pt, q, r, 0.0) for r in rects[:-2]):
+            continue
+        heapq.heappush(heap, (c + STUB, st))
+        best[st] = c + STUB
+        prev[st] = ("start", n, pt, q)
+    found = None
+    while heap:
+        cost, st = heapq.heappop(heap)
+        if cost > best.get(st, 1e18) + 1e-9:
+            continue
+        i, j, di = st
+        if (i, j) in goals:
+            found = (cost + goals[(i, j)][3], st)
+            break
+        for dj, (ddx, ddy) in enumerate(dirs):
+            if (ddx, ddy) == (-dirs[di][0], -dirs[di][1]):
+                continue
+            ni, nj = i + ddx, j + ddy
+            if not (0 <= ni < len(xs) and 0 <= nj < len(ys)):
+                continue
+            a, b = (xs[i], ys[j]), (xs[ni], ys[nj])
+            if any(_seg_hits(a, b, r, HIT_PAD) for r in rects):
+                continue
+            length = abs(b[0] - a[0]) + abs(b[1] - a[1])
+            extra = 0.0 if dj == di else 3.0
+            blocked = False
+            for (o, c0, lo, hi, key) in used:
+                horiz = abs(a[1] - b[1]) < 1e-9
+                if horiz and o == "h" and abs(c0 - a[1]) < 0.05 and min(max(a[0], b[0]), hi) - max(min(a[0], b[0]), lo) > 0.01:
+                    if key != dst_key:
+                        blocked = True
+                        break
+                    length *= 0.8  # shared trunk (mildly preferred)
+                elif not horiz and o == "v" and abs(c0 - a[0]) < 0.05 and min(max(a[1], b[1]), hi) - max(min(a[1], b[1]), lo) > 0.01:
+                    if key != dst_key:
+                        blocked = True
+                        break
+                    length *= 0.8
+                elif key != dst_key and ((horiz and o == "v" and min(a[0], b[0]) < c0 < max(a[0], b[0]) and lo < a[1] < hi)
+                                         or (not horiz and o == "h" and min(a[1], b[1]) < c0 < max(a[1], b[1]) and lo < a[0] < hi)):
+                    extra += 5.0  # crossing another route
+            if blocked:
+                continue
+            ns_ = (ni, nj, dj)
+            nc = cost + length + extra
+            if nc < best.get(ns_, 1e18) - 1e-9:
+                best[ns_] = nc
+                prev[ns_] = st
+                heapq.heappush(heap, (nc, ns_))
+    if not found:
+        return None
+    _total, st = found
+    n, pt_end, q_end, _c = goals[(st[0], st[1])]
+    chain = []
+    cur = st
+    while True:
+        chain.append((xs[cur[0]], ys[cur[1]]))
+        pv = prev[cur]
+        if pv[0] == "start":
+            pts = [pv[2]] + chain[::-1] + [pt_end]
+            return _simplify(pts)
+        cur = pv
+
+
+def overlaps_other_route(pts, used, dst_key):
+    """True when a straight run of pts lies on top of a run already drawn to a different target."""
+    for k in range(len(pts) - 1):
+        a, b = pts[k], pts[k + 1]
+        horiz = abs(a[1] - b[1]) < 1e-9
+        for (o, c0, lo, hi, key) in used:
+            if key == dst_key:
+                continue
+            if horiz and o == "h" and abs(c0 - a[1]) < 0.05 and min(max(a[0], b[0]), hi) - max(min(a[0], b[0]), lo) > 0.01:
+                return True
+            if not horiz and o == "v" and abs(c0 - a[0]) < 0.05 and min(max(a[1], b[1]), hi) - max(min(a[1], b[1]), lo) > 0.01:
+                return True
+    return False
+
+
+def _register_route(used, pts, dst_key):
+    for k in range(len(pts) - 1):
+        a, b = pts[k], pts[k + 1]
+        if abs(a[1] - b[1]) < 1e-9:
+            used.append(("h", a[1], min(a[0], b[0]), max(a[0], b[0]), dst_key))
         else:
-            blockers = [(sl, c) for c in range(ss + 1, ds + 1) if (sl, c) in seen]
-            blockers += [(data["lanes"][r]["key"], ds) for r in range(min(r1, r2) + 1, max(r1, r2))
-                         if (data["lanes"][r]["key"], ds) in seen]
-        if blockers:
-            raise SvgDiagramError(f"{a['path']}: the arrow would cross node {blockers[0][0]},{blockers[0][1]}; "
-                                  f"move a node to another step or lane")
+            used.append(("v", a[0], min(a[1], b[1]), max(a[1], b[1]), dst_key))
 
 
 def build_process(data, width, palette, sizes, presentation=False, orientation="portrait"):
@@ -1345,20 +1495,44 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
         _check(nd["title"], s["body"], tw, nd["path"] + ".title", bold=True)
     # connectors first (z-order), then nodes over them
     used_styles = set()
+    route_used = []
+    pending = []
     for a in data["arrows"]:
         sb, db = boxes[a["src"]], boxes[a["dst"]]
         sx, sy = sb["x"] + sb["w"], sb["y"] + sb["h"] / 2
-        style = "focal" if a["focal"] else a["style"]
-        used_styles.add(style)
-        color = p["accent"] if style == "focal" else p["muted"]
-        sw_ = 1.0 if style == "focal" else 0.8
         if a["src"][0] == a["dst"][0]:
             pts = [(sx, sy), (db["x"], sy)]
+        elif a["dst"][1] == a["src"][1]:  # same step column, different lane: straight up/down
+            scx = sb["x"] + sb["w"] / 2
+            pts = [(scx, sb["y"] + sb["h"] if db["y"] > sb["y"] else sb["y"]), (scx, db["y"] if db["y"] > sb["y"] else db["y"] + db["h"])]
         else:
             dcx = db["x"] + db["w"] / 2
             ey = db["y"] if db["y"] > sy else db["y"] + db["h"]
             pts = [(sx, sy), (dcx, sy), (dcx, ey)]
-        svg.arrow(pts, color, sw_, dashed=(style == "trigger"))
+        others = [(bx["x"], bx["y"], bx["w"], bx["h"]) for k, bx in boxes.items() if k not in (a["src"], a["dst"])]
+        a["pts"], a["clash"] = pts, bool(path_hits(pts, others, 0.6)) or overlaps_other_route(pts, route_used, a["dst"])
+        if not a["clash"]:
+            _register_route(route_used, pts, a["dst"])
+    chan_xs = [x0 + j * slot + off for j in range(ns + 1) for off in (-2.0, 0.0, 2.0)]
+    track_ys = [y0 + k * lane_h + off for k in range(nl + 1) for off in (-4.2, -2.8, -1.4, 1.4, 2.8, 4.2)
+                if y0 + 1.0 < y0 + k * lane_h + off < ybot - 1.0]
+    track_ys += [y0 + (k + 0.5) * lane_h for k in range(nl)]
+    for a in data["arrows"]:
+        if a["clash"]:
+            sb, db = boxes[a["src"]], boxes[a["dst"]]
+            others = [bx for k, bx in boxes.items() if k not in (a["src"], a["dst"])]
+            pts = _corridor_route(sb, db, others, chan_xs, track_ys, route_used, a["dst"], 4.7)
+            if pts is None:
+                raise SvgDiagramError(f"{a['path']}: no free route for this arrow between {a['src'][0]},{a['src'][1]} and "
+                                      f"{a['dst'][0]},{a['dst'][1]}; move a node to another step or lane")
+            a["pts"] = pts
+            _register_route(route_used, pts, a["dst"])
+    for a in data["arrows"]:
+        style = "focal" if a["focal"] else a["style"]
+        used_styles.add(style)
+        color = p["accent"] if style == "focal" else p["muted"]
+        sw_ = 1.0 if style == "focal" else 0.8
+        svg.arrow(a["pts"], color, sw_, dashed=(style == "trigger"))
     for nd in nodes:
         b = boxes[(nd["lane"], nd["step"])]
         ks = kstyle.get(nd["kind"]) if nd["kind"] else None

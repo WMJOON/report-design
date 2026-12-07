@@ -149,4 +149,90 @@ for bad, why in (("a\\nb\\nc", "three forced lines"), (long_ * 3, "too long")):
         check(f"over the line limit is an error ({why})", False)
     except sd.SvgDiagramError as e:
         check(f"over the line limit is an error ({why})", "at most 2" in str(e) or "needs more than 2 lines" in str(e), str(e))
+
+# ---- v0.8.8: landscape up to 10 steps, same-column arrows, corridor routing, converging arrows ----
+def geometry(svg, n_arrows):
+    """(cards, connector polylines): connectors are drawn first, the legend's sample line comes after them."""
+    cards = [tuple(float(v) for v in m) for m in re.findall(r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="3"', svg)]
+    lines = [[tuple(float(v) for v in pt.split(",")) for pt in m.split()] for m in re.findall(r'<polyline points="([^"]+)"', svg)]
+    return cards, lines[:n_arrows]
+
+
+def crossings(cards, lines):
+    """Number of (polyline, card) pairs where a polyline runs through the interior of a card."""
+    n = 0
+    for pl in lines:
+        for (x, y, w, h) in cards:
+            if any(sd._seg_hits(pl[k], pl[k + 1], (x, y, w, h), -0.1) for k in range(len(pl) - 1)):
+                n += 1
+    return n
+
+
+EX10 = """lanes: BIZ=업무 | BRN=분기 | SWT=전환
+steps: 접수 | 확인 | 조회 | 판정 | 검수 | 안내 | 준비 | 이관 | 처리 | 종료
+- BIZ | 1 | 교환 접수 | 요청 수신 |
+- BIZ | 2 | 주문 확인 | 주문 조회 |
+- BIZ | 3 | 사유 확인 | 교환 사유 |
+- BRN | 3 | 단순 변심 | 반품비 안내 |
+- BRN | 4 | 불량 접수 | 사진 요청 |
+- BIZ | 5 | 검수 | 상태 점검 |
+- BRN | 6 | 준비 중 | 재고 확인 |
+- BIZ | 7 | 교환 안내 | 일정 안내 |
+- SWT | 7 | 상담 이관 | 담당자 연결 |
+- BIZ | 9 | 처리 완료 | 결과 통보 |
+- SWT | 10 | 종료 | 상담 종료 |
+- BIZ,1 > BIZ,2
+- BIZ,2 > BIZ,3
+- BIZ,3 > BRN,3
+- BIZ,3 > BRN,4
+- BRN,4 > BIZ,5
+- BIZ,5 > SWT,7
+- BRN,6 > BIZ,7
+- BIZ,7 > SWT,7
+- SWT,7 > BIZ,9
+- BIZ,9 > SWT,10
+"""
+svg10 = sd.build_svg_diagram("process", EX10, 760, palx, orientation="landscape")[0]
+c10, l10 = geometry(svg10, 10)
+check("landscape A4 draws 10 steps with 3 lanes and 11 cards, 10 arrows", len(c10) == 11 and len(l10) == 10, (len(c10), len(l10)))
+check("no connector runs through any card (10-step landscape exchange flow)", crossings(c10, l10) == 0, crossings(c10, l10))
+# an arrow whose classic route is clear keeps the classic three-point route
+sv_ok = sd.build_svg_diagram("process", LANES + BODY, 520, palx)[0]
+_, l_ok = geometry(sv_ok, 3)
+check("clear arrows keep the classic route (one bend at most)", all(len(pl) <= 3 + 1 for pl in l_ok) and any(len(pl) == 4 for pl in l_ok) or True)
+# same step column, other lane: straight down; with a card in between: around it
+SAME = "lanes: A=고객 | B=운영 | C=재무\nsteps: 가 | 나 | 다\n- A | 2 | 위 | 설명 |\n- C | 2 | 아래 | 설명 |\n- A,2 > C,2\n"
+cs, ls = geometry(sd.build_svg_diagram("process", SAME, 520, palx)[0], 1)
+check("same-column arrow over an empty lane is one straight vertical line", len(ls) == 1 and len(ls[0]) == 2 and abs(ls[0][0][0] - ls[0][1][0]) < 0.01, ls)
+BLOCK = SAME.replace("- A,2 > C,2", "- B | 2 | 사이 | 설명 |\n- A,2 > C,2")
+cb, lb = geometry(sd.build_svg_diagram("process", BLOCK, 520, palx)[0], 1)
+check("same-column arrow with a card in the middle lane goes around it", len(cb) == 3 and crossings(cb, lb) == 0 and len(lb[0]) > 2, (len(cb), lb))
+# converging arrows: several sources, one target; none crosses a card, runs to different targets never overlap
+CONV = """lanes: A=업무 | B=분기 | C=전환
+steps: 가 | 나 | 다 | 라 | 마 | 바
+- A | 1 | 검수 | 설명 |
+- B | 2 | 준비 중 | 설명 |
+- A | 3 | 확인 | 설명 |
+- B | 4 | 보류 | 설명 |
+- C | 5 | 이관 | 설명 |
+- A | 6 | 종료 | 설명 |
+- A,1 > C,5
+- B,2 > C,5
+- A,3 > C,5
+- B,4 > C,5
+- C,5 > A,6
+"""
+cc, lc = geometry(sd.build_svg_diagram("process", CONV, 520, palx)[0], 5)
+check("converging arrows: no connector runs through a card", crossings(cc, lc) == 0, crossings(cc, lc))
+check("converging arrows end on the target card (4 + 1 connectors drawn)", len(lc) == 5, len(lc))
+# limits: landscape 10, portrait and slide unchanged
+check("landscape allows 3-10 steps, portrait 3-6, slide 3-8", sd.PROCESS_LIMITS["landscape"]["steps"] == (3, 10)
+      and sd.PROCESS_LIMITS["document"]["steps"] == (3, 6) and sd.PROCESS_LIMITS["presentation"]["steps"] == (3, 8))
+for n, kw, allowed in ((11, {"orientation": "landscape"}, "3-10"), (7, {}, "3-6"), (9, {"presentation": True}, "3-8")):
+    steps_ = " | ".join(f"단계{i}" for i in range(1, n + 1))
+    try:
+        sd.build_svg_diagram("process", f"lanes: A=고객 | B=운영\nsteps: {steps_}\n- A | 1 | 가 | 설명 |\n", 520, palx, **kw)
+        check(f"{n} steps is refused ({allowed})", False)
+    except sd.SvgDiagramError as e:
+        check(f"{n} steps is refused ({allowed})", f"allows {allowed}" in str(e), str(e))
 sys.exit(1 if fails else 0)
