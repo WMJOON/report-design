@@ -807,6 +807,8 @@ def build_schema(data, width, palette, sizes):
 PROCESS_LIMITS = {  # (min, max) per layout
     "document": {"lanes": (2, 5), "steps": (3, 6), "data": 5},
     "presentation": {"lanes": (2, 3), "steps": (3, 8), "data": 5},
+    # A4 landscape: ~1.5x the width of portrait but a shorter page -> more steps, one more lane than slides
+    "landscape": {"lanes": (2, 4), "steps": (3, 8), "data": 5},
 }
 _PROC_KEY = re.compile(r"^[A-Za-z0-9]{1,4}$")
 PROCESS_SLIDE_SCALE = 1.0
@@ -901,9 +903,10 @@ def parse_process(body):
     return data
 
 
-def _validate_process(data, presentation):
-    lim = PROCESS_LIMITS["presentation" if presentation else "document"]
-    mode = "16:9" if presentation else "A4"
+def _validate_process(data, presentation, orientation="portrait"):
+    key = "presentation" if presentation else ("landscape" if orientation == "landscape" else "document")
+    lim = PROCESS_LIMITS[key]
+    mode = {"presentation": "16:9", "landscape": "A4 landscape", "document": "A4"}[key]
     base = "diagram(process)"
     if not data["lanes"]:
         raise SvgDiagramError(f"{base}: 'lanes: 코드=이름 | ...' is required")
@@ -963,8 +966,8 @@ def _validate_process(data, presentation):
                                   f"move a node to another step or lane")
 
 
-def build_process(data, width, palette, sizes, presentation=False):
-    _validate_process(data, presentation)
+def build_process(data, width, palette, sizes, presentation=False, orientation="portrait"):
+    _validate_process(data, presentation, orientation)
     svg = _Svg(width, palette, sizes)
     p, s = palette, sizes
     pad = 10.0
@@ -1125,7 +1128,7 @@ def build_process(data, width, palette, sizes, presentation=False):
     return _finish(svg, data.get("eyebrow"), end + 2.0)
 
 
-def build_svg_diagram(variant, body, width, palette, presentation=False):
+def build_svg_diagram(variant, body, width, palette, presentation=False, orientation="portrait"):
     """Parse the fenced block body and return (svg_text, caption)."""
     sizes = {k: v * (SLIDE_SCALE if presentation else 1.0) for k, v in DOC_SIZES.items()}
     if variant == "architecture":
@@ -1138,5 +1141,5 @@ def build_svg_diagram(variant, body, width, palette, presentation=False):
         if presentation:  # a lane x step grid is tall: slides use a smaller scale so 3 lanes plus headline and lead fit one slide
             sizes = {k: v * PROCESS_SLIDE_SCALE for k, v in DOC_SIZES.items()}
         data = parse_process(body)
-        return build_process(data, width, palette, sizes, presentation), data.get("caption", "")
+        return build_process(data, width, palette, sizes, presentation, orientation), data.get("caption", "")
     raise SvgDiagramError(f"unsupported svg diagram variant '{variant}'")

@@ -491,6 +491,15 @@ DIAGRAM_LIMITS["presentation"].update({
     "line_points_min": 3, "line_points_max": 10, "line_x_label": 8, "line_series_max": 3,
 })
 
+# Landscape A4 (--layout landscape): about 1.5x the text width of portrait A4 but a shorter page. Only counts
+# that run along the width are relaxed (items per row at the same per-item width); counts that stack
+# vertically (tasks, rows, levels, tree children, lanes) and all text lengths stay as in portrait.
+DIAGRAM_LIMITS["landscape"] = dict(DIAGRAM_LIMITS["document"])
+DIAGRAM_LIMITS["landscape"].update({
+    "steps_max": 7, "stages_max": 8, "milestones_max": 8, "gantt_cols_max": 16,
+    "line_points_max": 24,
+})
+
 _EXT_KV = {
     "gantt": {"columns"},
     "quadrant": {"x", "y", "quadrants"},

@@ -369,6 +369,13 @@ class CoverSlideFlowable(Flowable):
 
 # ── Markdown + Diagram Block Parsing ─────────────────────────────────────────
 
+def _limits_name(mode):
+    """Diagram limit set for the layout being rendered: presentation, landscape (A4 wide) or document."""
+    if mode == "slide":
+        return "presentation"
+    return "landscape" if ORIENTATION == "landscape" else "document"
+
+
 def _parse_frontmatter(text):
     meta = {}
     if not text.startswith("---\n") and not text.startswith("---\r\n"):
@@ -415,7 +422,7 @@ def parse_diagram_block(variant, body_text, mode):
     if variant in EXTENDED_DIAGRAM_VARIANTS:
         data = parse_extended_diagram(variant, body_text)
         data.setdefault("eyebrow", variant.upper())
-        validate_diagram(data, "presentation" if mode == "slide" else "document", f"diagram({variant})")
+        validate_diagram(data, _limits_name(mode), f"diagram({variant})")
         return data
     lines = [ln.rstrip() for ln in body_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
     data = {"type": "diagram", "variant": variant}
@@ -576,7 +583,7 @@ def parse_diagram_block(variant, body_text, mode):
         data["nodes"] = nodes
 
     data.setdefault("eyebrow", variant.upper())
-    validate_diagram(data, "presentation" if mode == "slide" else "document", f"diagram({variant})")
+    validate_diagram(data, _limits_name(mode), f"diagram({variant})")
     return data
 
 
@@ -890,6 +897,7 @@ def validate_structure(meta, blocks, mode):
 
 
 TABLE_MERGE = False
+ORIENTATION = "portrait"  # set from the layout before parsing; "landscape" selects the landscape diagram limits
 CONCEPT_PATHS = []  # --concepts files, highest priority first
 SECTION_BREAK = None  # None = take frontmatter 'section_break' (default off); "off" | "fit" | "h2" | "h3"
 
@@ -1117,11 +1125,14 @@ def _keep_with_next(flowable):
     return flowable
 
 
-def _glue_headings(story):
+def _glue_headings(story, glue_figures=False):
     """Merge each run of heading flowables with the next block into one KeepTogether.
 
     ReportLab's keepWithNext cannot chain KeepTogether containers (_ktAllow rejects them),
     so a heading followed by a diagram would otherwise be stranded at the bottom of a page.
+    With glue_figures, a single explanatory paragraph between the heading and a figure (diagram, chart,
+    image or table) joins the group too: when the figure moves to the next page, its heading and
+    description go with it instead of being left alone at the bottom of the previous page.
     """
     out = []
     i, n = 0, len(story)
@@ -1139,6 +1150,16 @@ def _glue_headings(story):
             nxt = story[i]
             group.extend(nxt._content if isinstance(nxt, KeepTogether) else [nxt])
             i += 1
+            if glue_figures and getattr(nxt, "_rd_para", False):
+                j = i
+                spacer = None
+                if j < n and getattr(story[j], "_rd_para", False):  # the paragraph's trailing spacer
+                    spacer, j = story[j], j + 1
+                if j < n and getattr(story[j], "_rd_fig", False):
+                    fig = story[j]
+                    group.extend([spacer] if spacer is not None else [])
+                    group.extend(fig._content if isinstance(fig, KeepTogether) else [fig])
+                    i = j + 1
         out.append(KeepTogether(group))
     return out
 
@@ -1547,9 +1568,13 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             continue
 
         if kind == "paragraph":
-            story.append(Paragraph(inline_md(blk["text"], c["primary"]), style["lead" if is_lead else "body"]))
+            para = Paragraph(inline_md(blk["text"], c["primary"]), style["lead" if is_lead else "body"])
+            story.append(para)
             if not is_lead:  # the lead's trailing space comes from its TTL spaceAfter
-                story.append(Spacer(1, gap * 0.7))
+                para._rd_para = True  # may be glued to a following figure (see _glue_headings)
+                spacer = Spacer(1, gap * 0.7)
+                spacer._rd_para = True
+                story.append(spacer)
             continue
 
         if kind == "callout":
@@ -1651,6 +1676,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 tbl.setStyle(TableStyle([
                     ("BACKGROUND", a, b, stripes[(a[1] - 1) % 2]) for _, a, b in spans
                 ]))
+            tbl._rd_fig = True
             story.append(tbl)
             story.append(Spacer(1, gap))
             continue
@@ -1695,7 +1721,9 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 sub_key = "subhead" if presentation else "h3"
                 items.append(Paragraph(inline_md(ddata["title"]), style[sub_key]))
             items.append(DiagramFlowable(ddata, tokens, presentation=presentation))
-            story.append(KeepTogether(items))
+            fig = KeepTogether(items)
+            fig._rd_fig = True
+            story.append(fig)
             story.append(Spacer(1, gap))
             continue
 
@@ -1704,7 +1732,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             import tempfile
             svg_text, caption = build_svg_diagram(blk["variant"], blk["content"], content_width,
                                                   dict(tokens["diagram_palette"], viz=tokens.get("viz_palette", {}), concepts=tokens.get("concepts")),
-                                                  presentation=presentation)
+                                                  presentation=presentation, orientation=tokens.get("orientation", "portrait"))
             with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as tf:
                 tf.write(svg_text)
                 svg_path = Path(tf.name)
@@ -1721,7 +1749,9 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             if caption:
                 items.append(Spacer(1, 4))
                 items.append(Paragraph(inline_md(caption), style["metric_caption"]))
-            story.append(KeepTogether(items))
+            fig = KeepTogether(items)
+            fig._rd_fig = True
+            story.append(fig)
             story.append(Spacer(1, gap))
             continue
 
@@ -1825,7 +1855,9 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             if blk.get("caption"):
                 items.append(Spacer(1, 4))
                 items.append(Paragraph(inline_md(blk["caption"]), style["metric_caption"]))
-            story.append(KeepTogether(items))
+            fig = KeepTogether(items)
+            fig._rd_fig = True
+            story.append(fig)
             story.append(Spacer(1, gap))
             continue
 
@@ -1954,6 +1986,9 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
     tokens, layout = load_design_system(layout_spec, theme_spec)
     mode = layout["mode"]
     presentation = mode == "slide"
+    global ORIENTATION
+    ORIENTATION = layout["canvas"].get("orientation", "portrait") if mode != "slide" else "landscape"
+    tokens["orientation"] = ORIENTATION
     register_fonts(tokens, font_dir)
     style = build_styles(tokens, mode)
 
@@ -2036,7 +2071,7 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
         _expand_slides_to_fill(story, content_width, frame_height, tokens["growth"]["text_card"])
         story = _fit_slides(story, content_width, frame_height)
     else:
-        story = _keep_sections(_glue_headings(story), frame.height - frame.topPadding - frame.bottomPadding)
+        story = _keep_sections(_glue_headings(story, glue_figures=not presentation), frame.height - frame.topPadding - frame.bottomPadding)
     doc.build(story)
 
     reader = PdfReader(str(output_path))

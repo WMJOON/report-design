@@ -115,6 +115,7 @@ uv run --with reportlab --with pypdf --with rdflib python3 skills/report-design/
   - `--table-align section`: 같은 `#`/`##` 절 안에서 칼럼 수가 같고 머리글이 같거나 칼럼별 폭 비율이 비슷한(12% 이내) 표들의 칼럼 폭을 맞춥니다.
   - `--table-grid 12`: 표의 칼럼 경계를 본문 폭을 N칸으로 나눈 격자선에 맞춰, 칼럼 수가 다른 표도 선이 같은 자리에 오게 합니다(2..24, 0은 끔).
 - 세 옵션을 모두 켠 가로 문서 예시: `skills/report-design/.venv/bin/python skills/report-design/scripts/render_md.py -i skills/report-design/examples/sample-landscape-table.md -o sample-landscape-a4.pdf --layout landscape --table-merge auto --table-align section --table-grid 12` ([샘플 PDF](docs/samples/sample-landscape-a4.pdf), [샘플 모음](docs/README.md))
+- 가로 문서에 다이어그램을 넣은 예시: `skills/report-design/examples/sample-landscape-diagrams.md`를 `--layout landscape`로 렌더링하면 `process`(레인 3개·단계 6개)·`architecture`·`compare`·`timeline`·`gantt`가 쪽마다 제목과 함께 놓입니다 ([샘플 PDF](docs/samples/sample-landscape-diagrams-a4.pdf), [샘플 모음](docs/README.md))
 
 ### 16:9 슬라이드
 
@@ -253,6 +254,7 @@ center: 지속 자산화
 - `sample-landscape-table.md`: A4 가로 2쪽 표 문서 (9열 비교표 세로 병합, 같은 머리글 표 2개 칼럼 폭 정렬)
 - `sample-process.md`: A4 2쪽 `process` 다이어그램 (담당 조직 lane, 데이터 칩, 검수 게이트, 개념 참조 `~이름`)
 - `sample-process-slides.md`: 16:9 3장 `process` 발표 자료 (표지, 레인 3개·단계 7개 `process` 다이어그램, 개념 참조 구조도)
+- `sample-landscape-diagrams.md`: A4 가로 3쪽 다이어그램 문서 (`process`, `architecture`, `compare`, `timeline`, `gantt`를 쪽마다 제목과 함께 배치)
 - `sample-concepts.md` + `sample-concepts.ttl`: A4 1쪽, 개념 TTL을 `concepts:`로 가리켜 `~이름` 노드에 라벨과 색 지정
 - `sample-architecture-schema.md`: A4 2쪽 구조도(`architecture`)·스키마(`schema`) 예시와 `~종류` 표식 범례
 - `sample-diagrams-extended.md`: 확장 네이티브 다이어그램 8종(`timeline`·`gantt`·`quadrant`·`compare`·`tree`·`funnel`·`pyramid`·`venn`), A4 4쪽과 16:9 9장

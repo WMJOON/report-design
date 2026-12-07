@@ -64,4 +64,10 @@ expect_err("lane over 16:9 limit (4)", OK.replace("lanes: A=고객 | B=운영 | 
 expect_err("steps over 16:9 limit (9)", OK.replace("steps: 주문 | 확인 | 배정 | 종료", "steps: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9"), "9 steps; 16:9 allows 3-8", "slide")
 expect_err("title does not fit its node", OK.replace("주문 접수", "아주아주아주 긴 노드 제목입니다 정말로 아주아주 길어서 넘칩니다"), "does not fit its box")
 expect_err("unknown arrow style", OK.replace("- A,1 > B,2", "- A,1 > B,2 | bold"), "arrow style must be")
+S8 = "steps: 주문 | 확인 | 배정 | 종료"
+expect_ok("valid block, A4 landscape", OK, "landscape")
+expect_ok("8 steps, A4 landscape", OK.replace(S8, "steps: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8"), "landscape")
+expect_err("7 steps still over A4 portrait limit", OK.replace(S8, "steps: 1 | 2 | 3 | 4 | 5 | 6 | 7"), "7 steps; A4 allows 3-6")
+expect_err("steps over A4 landscape limit (9)", OK.replace(S8, "steps: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9"), "9 steps; A4 landscape allows 3-8", "landscape")
+expect_err("lanes over A4 landscape limit (5)", OK.replace("lanes: A=고객 | B=운영 | C=재무", "lanes: A=고 | B=운 | C=재 | D=가 | E=나"), "5 lanes; A4 landscape allows 2-4", "landscape")
 sys.exit(1 if fails else 0)

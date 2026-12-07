@@ -61,7 +61,7 @@ footer_right: 2099.12.31
 
 ## 5. Extended native diagrams
 
-Same block form as the base five: ```` ```diagram <variant> ````, optional `eyebrow:` / `title:` / `caption:` lines, then `- a | b | c` items. A trailing ` *` marks a focal accent (at most 2 per diagram). Every limit below is checked before rendering; an over-limit block stops the render with a path such as `diagram(gantt).tasks[0]: span 2-4 must satisfy ...`. Limits are A4 (`--layout document`) / 16:9 (`--layout slide`).
+Same block form as the base five: ```` ```diagram <variant> ````, optional `eyebrow:` / `title:` / `caption:` lines, then `- a | b | c` items. A trailing ` *` marks a focal accent (at most 2 per diagram). Every limit below is checked before rendering; an over-limit block stops the render with a path such as `diagram(gantt).tasks[0]: span 2-4 must satisfy ...`. Limits are A4 (`--layout document`) / 16:9 (`--layout slide`); `--layout landscape` uses the A4 values except the width-bound counts listed in the landscape table below.
 
 | Variant | Syntax | Count limits (A4 / 16:9) |
 |---|---|---|
@@ -74,11 +74,25 @@ Same block form as the base five: ```` ```diagram <variant> ````, optional `eyeb
 | `pyramid` | Same as funnel; first line is the top (narrowest) level | 3–5 / 3–4 levels |
 | `venn` | `- 집합 \| 설명(선택)` per set, optional `center: 교집합 라벨` | 2–3 sets |
 | `architecture` | `- 제목 \| 설명 \| 열,행` nodes, `- group 라벨 \| 2-3` zones, `- A > B \| 라벨` edges (`*` accent, `~dashed`, `\n` line break, max 2 lines); node suffix `~Name` colours by meaning (built-in concepts, a project concepts TTL via frontmatter `concepts:` / `--concepts`, or a `kinds: a=라벨 @blue` line, ≤6 kinds) with an automatic legend; see diagram-grammar "Colour by meaning" | ≤4 columns |
-| `process` | `lanes: 코드=이름 \| …`, `steps: 단계 \| 단계* \| …`, `data: 코드=이름 \| …`, nodes `- 레인 \| 단계 \| 제목 \| 설명 \| 도구 \| in:코드 out:코드 *`, arrows `- 레인,단계 > 레인,단계 \| normal·focal·trigger`; `~Name` kinds as in `architecture` | A4 2–5 lanes × 3–6 steps; 16:9 2–3 lanes × 3–8 steps |
+| `process` | `lanes: 코드=이름 \| …`, `steps: 단계 \| 단계* \| …`, `data: 코드=이름 \| …`, nodes `- 레인 \| 단계 \| 제목 \| 설명 \| 도구 \| in:코드 out:코드 *`, arrows `- 레인,단계 > 레인,단계 \| normal·focal·trigger`; `~Name` kinds as in `architecture` | A4 2–5 lanes × 3–6 steps; landscape 2–4 × 3–8; 16:9 2–3 × 3–8 |
 | `schema` | `- table 이름 \| 표지 \| 열,행`, indented `- 필드 \| 칩 \| 값` rows and `- + 꼬리말`, `- A > B \| 라벨` edges, `frame:`, `legend:` | ≤3 columns |
 | `bar` | `- 항목 \| 값` (음수가 있으면 양방향), or `series: A \| B` + `- 항목 \| a \| b` (stacked), optional `unit:`, `decimals:`, `total: 순증감` | 2–12 / 2–7 rows, 2–3 series |
 | `dot` | `series: 2023 \| 2024 \| 2025` + `- 항목 \| v1 \| v2 \| v3` | 2–12 / 2–7 rows, 2–4 series |
 | `line` | `- x \| 값` (one line), or `series: A \| B` + `- x \| a \| b`, optional `unit:`, `decimals:`, ` *` on one x | 3–16 / 3–10 points, 1–4 / 1–3 series |
+
+Landscape A4 (`--layout landscape`) is about 1.5× the text width of portrait but a shorter page, so only counts that run along the width are relaxed; counts that stack vertically (tasks, rows, tree children, lanes of other diagrams) and all text lengths stay as in portrait:
+
+| Variant | A4 portrait | A4 landscape | 16:9 |
+|---|---|---|---|
+| `steps` | 2–5 nodes | 2–7 | 2–4 |
+| `pipeline` | 3–6 stages | 3–8 | 3–5 |
+| `timeline` | 3–6 milestones | 3–8 | 3–5 |
+| `gantt` | 2–12 columns | 2–16 | 2–10 |
+| `line` | 3–16 points | 3–24 | 3–10 |
+| `process` | 2–5 lanes × 3–6 steps | 2–4 lanes × 3–8 steps | 2–3 × 3–8 |
+| others (`boundary`, `layers`, `cycle`, `quadrant`, `compare`, `tree`, `funnel`, `pyramid`, `venn`, `bar`, `dot`, `architecture`, `schema`) | same as portrait | same as portrait | — |
+
+In document layouts a heading, the single description paragraph directly under it and the following figure (diagram, chart, image, table) stay together: when the figure moves to the next page they move with it. Slides are unchanged.
 
 Text limits (characters, A4 / 16:9): timeline date 20/16, title 28/24, body 80/56 · gantt column label 8/6, task label 28/20 · quadrant item 24/16, x-axis label 16/14, y-axis label 10/8, quadrant name 20/14 · compare option 24/20, criterion 16/14, value 48/28 · tree title 24/16, body 40/24 · funnel/pyramid title 12/10, value 8/8, body 72/40 · venn set 10/8, body 72/48, center 10/8 · bar/dot row label 24/16, series name 12/10, unit 6 · line x label 10/8. Values must be numbers (`1,240`, `−4.56`, `+0.3`); a row label over 2 lines or labels that leave the bars less than 35% of the width stop the render. The 16:9 limits keep a diagram, its headline and a one-line lead on one slide. Besides the character limits, text that still does not fit its shape after wrapping (a gantt column label over 2 lines, a funnel/pyramid band over 2 title lines, a venn label outside its circle or overlap) stops the render with the same kind of path.
 

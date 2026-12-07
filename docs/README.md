@@ -152,3 +152,22 @@
 | 16:9 Slide 8 · Pyramid | 16:9 Slide 9 · Venn |
 | :---: | :---: |
 | ![Slide 8](samples/sample-diagrams-extended-16x9-8.png) | ![Slide 9](samples/sample-diagrams-extended-16x9-9.png) |
+
+---
+
+## 11. 가로 A4 다이어그램 (`--layout landscape`, [PDF 다운로드](samples/sample-landscape-diagrams-a4.pdf))
+
+- 가로 A4 한 쪽에 넓은 그림을 하나 또는 둘씩 놓습니다. 각 쪽에서 제목, 설명, 그림이 함께 보이도록 쪽 나눔을 맞췄습니다(`<!-- pagebreak -->`). 원본: `skills/report-design/examples/sample-landscape-diagrams.md`
+- 1쪽은 레인 3개·단계 8개 `process`, 2쪽은 개념 참조 `architecture`와 `compare`, 3쪽은 `timeline`과 `gantt`입니다.
+
+| Page 1 · Process (레인 3개 · 단계 6개) |
+| :---: |
+| ![Landscape Diagrams Page 1](samples/sample-landscape-diagrams-a4-1.png) |
+
+| Page 2 · Architecture (개념 참조) + Compare |
+| :---: |
+| ![Landscape Diagrams Page 2](samples/sample-landscape-diagrams-a4-2.png) |
+
+| Page 3 · Timeline + Gantt |
+| :---: |
+| ![Landscape Diagrams Page 3](samples/sample-landscape-diagrams-a4-3.png) |
