@@ -332,9 +332,14 @@ def read_concept_file(path):
             dash = str(dash).strip()
             if not re.match(r"^[0-9.]+(,[0-9.]+)*$", dash):
                 raise ValueError(f"{where}: rd:dashPattern must be comma-separated numbers such as 3,2 (got '{dash}')")
+        chip = g.value(subj, RD.chipLabel)
+        if chip is not None:
+            chip = str(chip).strip()
+            if not 1 <= len(chip) <= 4 or re.search(r"\s", chip):
+                raise ValueError(f"{where}: rd:chipLabel must be 1-4 characters without spaces (got '{chip}')")
         en = [l for l in labels if (l.language or "").lower() == "en"]
         out[name] = {"label": _pick_label(labels), "label_en": str(en[0]) if en else "",
-                     "color": cname, "dash": dash, "stripes": stripes, "source": where}
+                     "color": cname, "dash": dash, "stripes": stripes, "chip": chip, "source": where}
     return out
 
 

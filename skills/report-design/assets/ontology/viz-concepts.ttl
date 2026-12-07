@@ -12,31 +12,38 @@ vc:BuiltinConcepts a skos:ConceptScheme ;
 
 vc:Customer a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
     skos:prefLabel "고객"@ko , "Customer"@en ;
-    rd:semanticColor rd:vizBlue .
+    rd:semanticColor rd:vizBlue ;
+    rd:chipLabel "CUS" .
 
 vc:AiAgent a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
     skos:prefLabel "AI 상담사"@ko , "AI agent"@en ;
-    rd:semanticColor rd:vizGreen .
+    rd:semanticColor rd:vizGreen ;
+    rd:chipLabel "AI" .
 
 vc:HumanAgent a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
     skos:prefLabel "담당자"@ko , "Human agent"@en ;
-    rd:semanticColor rd:vizViolet .
+    rd:semanticColor rd:vizViolet ;
+    rd:chipLabel "HUM" .
 
 vc:System a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
     skos:prefLabel "시스템"@ko , "System"@en ;
-    rd:semanticColor rd:vizTeal .
+    rd:semanticColor rd:vizTeal ;
+    rd:chipLabel "SYS" .
 
 vc:Data a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
     skos:prefLabel "데이터"@ko , "Data"@en ;
-    rd:semanticColor rd:vizAmber .
+    rd:semanticColor rd:vizAmber ;
+    rd:chipLabel "DAT" .
 
 vc:Policy a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
     skos:prefLabel "정책"@ko , "Policy"@en ;
-    rd:semanticColor rd:vizMagenta .
+    rd:semanticColor rd:vizMagenta ;
+    rd:chipLabel "POL" .
 
 vc:Risk a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
     skos:prefLabel "위험"@ko , "Risk"@en ;
-    rd:semanticColor rd:vizRose .
+    rd:semanticColor rd:vizRose ;
+    rd:chipLabel "RSK" .
 
 vc:External a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
     skos:prefLabel "외부"@ko , "External"@en ;

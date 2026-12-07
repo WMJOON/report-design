@@ -78,7 +78,7 @@ rc, err, pdf = render(doc("a", kinds="kinds: a=고객 화행 @blue | b=AI 화행
 check("kinds: line without concepts still works", rc == 0 and "고객 화행" in pdf_text(pdf), err[-200:])
 # 6. bad concept files stop the render with file#Concept paths
 for fx, needle in (("bad-color.ttl", "not a palette colour"), ("bad-nolabel.ttl", "no skos:prefLabel"),
-                   ("bad-twocolors.ttl", "exactly one rd:semanticColor"), ("bad-cues.ttl", "rd:stripes")):
+                   ("bad-twocolors.ttl", "exactly one rd:semanticColor"), ("bad-cues.ttl", "rd:stripes"), ("bad-chip.ttl", "rd:chipLabel")):
     rc, err, _ = render(doc("Customer"), "--concepts", str(FIX / fx))
     check(f"{fx} stops the render ({needle})", rc != 0 and f"{fx}#Customer" in err and needle in err, err[-300:])
 # 7. SHACL (Core) on fixtures
@@ -93,7 +93,7 @@ if have:
     import validate_concepts as vc
     for fx, want in ((SK / "assets/ontology/viz-concepts.ttl", 0), (SK / "examples/sample-concepts.ttl", 0),
                      (FIX / "ok-override-teal.ttl", 0), (FIX / "bad-color.ttl", 1), (FIX / "bad-nolabel.ttl", 1),
-                     (FIX / "bad-twocolors.ttl", 1), (FIX / "bad-cues.ttl", 1)):
+                     (FIX / "bad-twocolors.ttl", 1), (FIX / "bad-cues.ttl", 1), (FIX / "bad-chip.ttl", 1)):
         rcv = vc.main([str(fx)])
         check(f"SHACL {'accepts' if want == 0 else 'rejects'} {fx.name}", rcv == want, f"exit {rcv}")
 else:

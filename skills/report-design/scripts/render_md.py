@@ -1126,6 +1126,7 @@ def _keep_with_next(flowable):
 
 
 GLUE_FILL_LIMIT = 0.88  # a heading+paragraph+figure group taller than this share of a page is not glued
+GLUE_TABLES = False  # tables split across pages by nature, so they are never glued to the heading and paragraph above
 
 
 def _flow_height(flowables, width, avail_h):
@@ -1695,7 +1696,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 tbl.setStyle(TableStyle([
                     ("BACKGROUND", a, b, stripes[(a[1] - 1) % 2]) for _, a, b in spans
                 ]))
-            tbl._rd_fig = True
+            tbl._rd_fig = GLUE_TABLES
             story.append(tbl)
             story.append(Spacer(1, gap))
             continue

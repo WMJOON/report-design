@@ -160,7 +160,7 @@
 - 가로 A4 한 쪽에 넓은 그림을 하나 또는 둘씩 놓습니다. 각 쪽에서 제목, 설명, 그림이 함께 보이도록 쪽 나눔을 맞췄습니다(`<!-- pagebreak -->`). 원본: `skills/report-design/examples/sample-landscape-diagrams.md`
 - 1쪽은 레인 3개·단계 8개 `process`, 2쪽은 개념 참조 `architecture`와 `compare`, 3쪽은 `timeline`과 `gantt`입니다.
 
-| Page 1 · Process (레인 3개 · 단계 6개) |
+| Page 1 · Process (레인 3개 · 단계 8개) |
 | :---: |
 | ![Landscape Diagrams Page 1](samples/sample-landscape-diagrams-a4-1.png) |
 

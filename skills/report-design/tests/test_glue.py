@@ -73,4 +73,15 @@ check("landscape sample builds", pages is not None, err)
 if pages:
     check("sample page 1 holds heading, description and process figure",
           "1. 주문 처리 흐름" in pages[0] and "PROCESS" in pages[0] and "수령" in pages[0])
+
+# 4) a table that ends on a full page, followed by a small table and an explicit page break, must not leave a blank page
+def two_tables(n, m, filler):
+    paras = "\n\n".join("앞 장 본문 문단입니다. " * 8 for _ in range(filler))
+    return (f"---\ntitle: 가상\n---\n\n## 앞 장\n\n{paras}\n\n### 표 절\n\n**입력**: 가상 설명 줄\n\n{table(n)}\n\n"
+            f"#### 작은 표\n\n{table(m)}\n\n<!-- pagebreak -->\n\n## 다음 장\n\n다음 문단입니다.\n")
+
+
+for n, m, filler in ((14, 3, 3), (14, 3, 5), (15, 2, 2), (15, 2, 4)):
+    pages, err = build(two_tables(n, m, filler), "landscape")
+    check(f"full-page table + pagebreak, no blank page ({n},{m},{filler})", pages is not None, err)
 sys.exit(1 if fails else 0)

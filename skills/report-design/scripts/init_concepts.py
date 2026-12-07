@@ -23,7 +23,7 @@ HEADER = '''@prefix pc: <https://example.org/ontology/project-concept#> .
 # A concept gives a name a label and a palette colour. In Markdown write `~Name` on a diagram node;
 # this file is searched before the built-in concepts, so a name defined here overrides the built-in one.
 # rd:semanticColor must be one of: {palette}.
-# Optional print-safe cues besides colour: rd:dashPattern "3,2" and rd:stripes 2 (1-4).
+# Optional print-safe cues besides colour: rd:dashPattern "3,2" and rd:stripes 2 (1-4); rd:chipLabel "CUS" (1-4 characters) for `kind-style: chip`.
 # Check this file with: python3 scripts/validate_concepts.py <this file>
 
 '''

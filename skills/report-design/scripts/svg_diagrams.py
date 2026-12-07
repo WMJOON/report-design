@@ -61,6 +61,7 @@ def _parse_common_kv(line, data, keys):
 
 
 MAX_KINDS = 6
+MAX_CHIP = 4
 VIZ_NAMES = ("rose", "orange", "amber", "green", "teal", "blue", "violet", "magenta")  # theme visualization palette (face/line/band)
 MUTED_TEXT = "#4F5D75"
 
@@ -77,6 +78,54 @@ def _contrast(a, b):
     return (la + 0.05) / (lb + 0.05)
 
 
+def _srgb_to_oklab(h):
+    h = h.lstrip("#")
+    c = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    c = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    l = 0.4122214708 * c[0] + 0.5363325363 * c[1] + 0.0514459929 * c[2]
+    m = 0.2119034982 * c[0] + 0.6806995451 * c[1] + 0.1073969566 * c[2]
+    sv = 0.0883024619 * c[0] + 0.2817188376 * c[1] + 0.6299787005 * c[2]
+    l, m, sv = l ** (1 / 3), m ** (1 / 3), sv ** (1 / 3)
+    return (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * sv,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * sv,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * sv)
+
+
+def _hex_hue(h):
+    """OKLCH hue (degrees) of a hex colour, or None when it is (nearly) grey."""
+    import math
+    _, a, b = _srgb_to_oklab(h)
+    if math.hypot(a, b) < 0.012:
+        return None
+    return math.degrees(math.atan2(b, a)) % 360
+
+
+def _oklch_rgb(L, C, hue):
+    import math
+    a, b = C * math.cos(math.radians(hue)), C * math.sin(math.radians(hue))
+    l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+    sv = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3
+    return (4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * sv,
+            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * sv,
+            -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * sv)
+
+
+def _oklch_hex(L, C, hue):
+    """OKLCH -> hex; chroma is lowered until the colour fits sRGB (lightness and hue stay)."""
+    while True:
+        rgb = _oklch_rgb(L, C, hue)
+        if all(-0.0005 <= x <= 1.0005 for x in rgb) or C <= 0:
+            break
+        C -= 0.005
+    out = []
+    for x in rgb:
+        x = min(max(x, 0.0), 1.0)
+        x = 12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055
+        out.append(round(x * 255))
+    return "#%02X%02X%02X" % tuple(out)
+
+
 def _resolve_color(spec, path):
     """'@blue' preset or '@#DCEBFA' hex -> (fill, band). A hex fill must keep 4.5:1 with the muted body text."""
     if spec.startswith("#"):
@@ -86,9 +135,14 @@ def _resolve_color(spec, path):
         if ratio < 4.5:
             raise SvgDiagramError(f"{path}: fill @{spec} is too dark for node text ({ratio:.1f}:1 with the "
                                   f"description colour; need 4.5:1). Use a lighter fill or a preset")
-        h = spec.lstrip("#")
-        line = "#%02X%02X%02X" % tuple(round(int(h[i:i + 2], 16) * 0.35 + 0x2D * 0.65) for i in (0, 2, 4))
-        return {"face": spec.upper(), "line": line, "band": line}
+        hue = _hex_hue(spec)
+        if hue is None:  # a grey: keep it grey
+            line = band = "#%02X%02X%02X" % ((0x5A,) * 3)
+            line = _oklch_hex(0.46, 0.0, 0.0)
+            band = _oklch_hex(0.60, 0.0, 0.0)
+        else:  # same lightness rule as the palette's line (L .46) and band (L .60), keeping the fill's hue
+            line, band = _oklch_hex(0.46, 0.115, hue), _oklch_hex(0.60, 0.125, hue)
+        return {"face": spec.upper(), "line": line, "band": band}
     if spec not in VIZ_NAMES:
         raise SvgDiagramError(f"{path}: unknown colour '@{spec}' (palette names: {', '.join(VIZ_NAMES)}; or @#RRGGBB)")
     return spec  # resolved against the theme's visualization palette when drawing
@@ -116,6 +170,16 @@ def _label_width(label, size, bold=False):
     return max([_measure(ln, size, bold) for ln in _label_lines(label)] + [0.0])
 
 
+def _check_chip(text, path):
+    """Chip text: 1-4 characters, no spaces; drawn inside nodes by kind-style: chip."""
+    if not 1 <= len(text) <= MAX_CHIP:
+        raise SvgDiagramError(f"{path}: chip ':{text}' must be 1-{MAX_CHIP} characters (got {len(text)})")
+    return text
+
+
+KIND_STYLES = ("full", "chip", "band")
+
+
 def _parse_kinds(value, path):
     """'customer=고객 화행 | ai=AI 상담사 화행' -> ordered [(key, label)], at most MAX_KINDS."""
     kinds = []
@@ -126,17 +190,23 @@ def _parse_kinds(value, path):
         if "=" not in part:
             raise SvgDiagramError(f"{path}: kinds entry '{part}' must be '종류=표시 라벨'")
         key, label = [x.strip() for x in part.split("=", 1)]
-        color = None
-        mc = re.search(r"\s+@(\S+)$", label)
-        if mc:
-            color, label = _resolve_color(mc.group(1), path), label[:mc.start()].strip()
+        color, chip = None, None
+        while True:  # trailing '@colour' and ':CHIP' in either order
+            mc = re.search(r"\s+@(\S+)$", label)
+            mh = re.search(r"\s+:(\S+)$", label)
+            if mc and color is None:
+                color, label = _resolve_color(mc.group(1), path), label[:mc.start()].strip()
+            elif mh and chip is None:
+                chip, label = _check_chip(mh.group(1), path), label[:mh.start()].strip()
+            else:
+                break
         if not _KIND_KEY.match(key):
             raise SvgDiagramError(f"{path}: kind name '{key}' may use letters, digits, '_' and '-' only")
         if not label:
             raise SvgDiagramError(f"{path}: kind '{key}' needs a display label ('{key}=라벨')")
         if any(k[0] == key for k in kinds):
             raise SvgDiagramError(f"{path}: kind '{key}' is declared twice")
-        kinds.append((key, label, color))
+        kinds.append((key, label, color, chip))
     if not kinds:
         raise SvgDiagramError(f"{path}: kinds needs at least one '종류=표시 라벨'")
     if len(kinds) > MAX_KINDS:
@@ -169,6 +239,13 @@ def parse_architecture(body):
     for n, raw in enumerate(body.splitlines()):
         line = raw.strip()
         if not line or line.startswith("#"):
+            continue
+        mks = re.match(r"^kind-style\s*:\s*(\S*)\s*$", line)
+        if mks:
+            if mks.group(1) not in KIND_STYLES:
+                raise SvgDiagramError(f"diagram(architecture).line[{n + 1}]: kind-style must be one of "
+                                      f"{', '.join(KIND_STYLES)} (got '{mks.group(1)}')")
+            data["kind_style"] = mks.group(1)
             continue
         if _parse_common_kv(line, data, {"eyebrow", "caption", "kinds"}):
             if "kinds" in data and isinstance(data["kinds"], str):
@@ -553,14 +630,14 @@ def _resolve_kinds(data, p, where):
             raise SvgDiagramError(f"{nd['path']}: kind '~{name}' is not defined (kinds: line, concept file or "
                                   f"built-in concept; known concepts: {known})")
         keys.add(name)
-        kinds.append((name, concept["label"], concept["color"]))
+        kinds.append((name, concept["label"], concept["color"], concept.get("chip")))
         extras[name] = {"dash": concept["dash"], "stripes": concept["stripes"]}
     if len(kinds) > MAX_KINDS:
         raise SvgDiagramError(f"{where}: {len(kinds)} kinds in use; at most {MAX_KINDS} are allowed")
     return kinds, extras
 
 
-def _kind_styles(kinds, p, extras=None):
+def _kind_styles(kinds, p, extras=None, mode="full"):
     """Per-kind look from the theme palette only (no accent: it stays reserved for focal marks).
 
     Print-safe cues besides fill: border dash pattern and the number of left stripes (1..4).
@@ -574,8 +651,8 @@ def _kind_styles(kinds, p, extras=None):
         (p["paper_2"], p["ink"]),
     ]
     dashes = [None, "3,2", "1,1.8", "6,1.8,1.2,1.8", "8,2.4", "2,2,2,2,6,2"]
-    out = {}
-    for i, (key, label, color) in enumerate(kinds):
+    out, chips = {}, {}
+    for i, (key, label, color, chip) in enumerate(kinds):
         if isinstance(color, str):
             viz = p.get("viz", {})
             if color not in viz:
@@ -587,36 +664,58 @@ def _kind_styles(kinds, p, extras=None):
             (fill, band), line = base[i], p["ink"]
         ex = (extras or {}).get(key, {})
         out[key] = {"fill": fill, "band": band, "line": line, "dash": ex.get("dash") or dashes[i],
-                    "stripes": ex.get("stripes") or i % 4 + 1, "label": label}
+                    "stripes": ex.get("stripes") or i % 4 + 1, "label": label, "mode": mode,
+                    "chip": chip or key[:3].upper()}
+        if mode != "full":  # white card; the kind shows as a chip (letters) or a left band (stripe count), not as a fill
+            out[key]["fill"] = "#FFFFFF"
+            out[key]["line"] = p["ink"]
+            if color:
+                out[key]["chip_fill"] = line
+            else:
+                out[key]["chip_fill"] = band
+            if mode == "chip":
+                out[key]["dash"] = None
+                if out[key]["chip"] in chips:
+                    raise SvgDiagramError(f"diagram(architecture).kinds: chip '{out[key]['chip']}' is used by kinds "
+                                          f"'{chips[out[key]['chip']]}' and '{key}'; give each kind its own chip (:XXX)")
+                chips[out[key]["chip"]] = key
     return out
 
 
-def _stripes_width(n):
-    return n * STRIPE_W + max(n - 1, 0) * STRIPE_GAP
+def _stripes_width(n, k=1.0):
+    return n * STRIPE_W * k + max(n - 1, 0) * STRIPE_GAP * k
 
 
-def _draw_stripes(svg, x, y, h, color, n):
+def _draw_stripes(svg, x, y, h, color, n, k=1.0, inset=3.5):
     for i in range(n):
-        svg.rect(x + 2.4 + i * (STRIPE_W + STRIPE_GAP), y + 3.5, STRIPE_W, h - 7.0, fill=color)
+        svg.rect(x + 2.4 + i * (STRIPE_W + STRIPE_GAP) * k, y + inset, STRIPE_W * k, h - 2 * inset, fill=color)
 
 
 def _draw_kind_legend(svg, styles, top, width, pad, path):
     """Colour/border/stripe swatches + labels under the picture; wraps to new rows, returns the height used."""
     s, p = svg.s, svg.p
     size = s["legend"]
-    sw_w, sw_h = 17.0, size * 1.35
+    sw_h = size * 1.35
     row_h = size * 1.35 + 4.0
     x, y, rows = pad, top, 1
     for key, st in styles.items():
+        sw_w = 17.0
+        if st["mode"] == "chip":
+            sw_w = max(17.0, _measure(st["chip"], s["chip"], True) + 7.0)
         item_w = sw_w + 4 + _measure(st["label"], size)
         if item_w > width - 2 * pad:
             raise SvgDiagramError(f"{path}: kind label '{st['label']}' is wider than the picture; shorten it")
         if x > pad and x + item_w > width - pad:
             x, y, rows = pad, y + row_h, rows + 1
-        svg.rect(x, y, sw_w, sw_h, fill=st["fill"], stroke=st["line"], sw=0.7, rx=2, dash=st["dash"])
-        sx = x + 1.6
-        for i in range(st["stripes"]):
-            svg.rect(sx + i * (STRIPE_W * 0.75 + 0.6), y + 1.8, STRIPE_W * 0.75, sw_h - 3.6, fill=st["band"])
+        if st["mode"] == "chip":
+            svg.rect(x, y, sw_w, sw_h, fill=st["chip_fill"], rx=2)
+            svg.text(x + sw_w / 2, y + sw_h * 0.72, st["chip"], s["chip"], "#FFFFFF", bold=True, anchor="middle")
+        else:
+            svg.rect(x, y, sw_w, sw_h, fill=st["fill"], stroke=st["line"], sw=0.7, rx=2, dash=st["dash"])
+            sx = x + 1.6
+            for i in range(st["stripes"]):
+                kk = 1.5 if st["mode"] == "band" else 1.0
+                svg.rect(sx + i * (STRIPE_W * 0.75 + 0.6) * kk, y + 1.8, STRIPE_W * 0.75 * kk, sw_h - 3.6, fill=st["band"])
         svg.text(x + sw_w + 4, y + sw_h * 0.75, st["label"], size, p["muted"])
         x += item_w + 14
     return rows * row_h
@@ -635,15 +734,19 @@ def build_architecture(data, width, palette, sizes):
     col_w = inner / ncols
     label_w = max([_label_width(e["label"], s["label"], e["focal"]) for e in data["edges"] if e["label"]] + [0])
     kinds, kextra = _resolve_kinds(data, p, "diagram(architecture).kinds")
-    kstyle = _kind_styles(kinds, p, kextra) if kinds else {}
-    tx = max(7.0, 6.0 + _stripes_width(max(st["stripes"] for st in kstyle.values()))) if kinds else 7.0  # clears the stripes
+    kmode = data.get("kind_style", "full")
+    kstyle = _kind_styles(kinds, p, kextra, kmode) if kinds else {}
+    chip_mode = kmode == "chip" and bool(kstyle)
+    chip_h = s["chip"] + 4.2 if chip_mode else 0.0
+    sk = 1.9 if kmode == "band" else 1.0  # band mode: wider bars so the kind reads at a glance
+    tx = 7.0 if chip_mode or not kinds else max(7.0, 6.0 + _stripes_width(max(st["stripes"] for st in kstyle.values()), sk))  # clears the stripes
     # zones hug their nodes (5pt), so the gutter must hold a label between two zone borders
     gutter = min(max(col_w * 0.2, 22.0, label_w + (20.0 if data["groups"] else 10.0)), col_w * 0.45)
     node_w = col_w - gutter
     bodies = {n["title"]: (_wrap(n["body"], s["body"], node_w - 7 - tx, 2, n["path"] + ".body") if n["body"] else [])
               for n in data["nodes"]}
     body_lines = max(len(v) for v in bodies.values())
-    node_h = 7.0 + s["title"] + (4.0 + body_lines * (s["body"] + 2.4) if body_lines else 0) + 6.0
+    node_h = 7.0 + (chip_h + 2.6 if chip_mode else 0.0) + s["title"] + (4.0 + body_lines * (s["body"] + 2.4) if body_lines else 0) + 6.0
     row_gap = max(node_h * 0.8, 22.0)
     y0 = top + group_head + 8.0
     boxes = {}
@@ -671,9 +774,13 @@ def build_architecture(data, width, palette, sizes):
         svg.rect(b["x"], b["y"], b["w"], b["h"], fill=ks["fill"] if ks else "#FFFFFF",
                  stroke=p["accent"] if n["focal"] else (ks["line"] if ks else p["ink"]),
                  sw=0.95 if n["focal"] else 0.7, rx=3, dash=ks["dash"] if ks else None)
-        if ks:
-            _draw_stripes(svg, b["x"], b["y"], b["h"], ks["band"], ks["stripes"])
-        ty = b["y"] + 7.0 + s["title"]
+        if ks and kmode == "chip":
+            cw = _measure(ks["chip"], s["chip"], True) + 7.0
+            svg.rect(b["x"] + 5.0, b["y"] + 5.0, cw, chip_h, fill=ks["chip_fill"], rx=2)
+            svg.text(b["x"] + 5.0 + cw / 2, b["y"] + 5.0 + chip_h * 0.74, ks["chip"], s["chip"], "#FFFFFF", bold=True, anchor="middle")
+        elif ks:
+            _draw_stripes(svg, b["x"], b["y"], b["h"], ks["band"], ks["stripes"], sk, 1.5 if sk > 1 else 3.5)
+        ty = b["y"] + 7.0 + (chip_h + 2.6 if chip_mode else 0.0) + s["title"]
         svg.text(b["x"] + tx, ty, n["title"], s["title"], p["ink"], bold=True)
         for k, ln in enumerate(bodies[n["title"]]):
             svg.text(b["x"] + tx, ty + 4.0 + s["body"] + k * (s["body"] + 2.4), ln, s["body"], p["muted"])

@@ -28,6 +28,12 @@ rd:VizConceptShape a sh:NodeShape ;
         sh:message "rd:stripes must be an integer 1-4" ;
     ] ;
     sh:property [
+        sh:path rd:chipLabel ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ; sh:pattern "^\\S{1,4}$" ;
+        sh:message "rd:chipLabel must be 1-4 characters without spaces" ;
+    ] ;
+    sh:property [
         sh:path rd:dashPattern ;
         sh:maxCount 1 ;
         sh:datatype xsd:string ; sh:pattern "^[0-9.]+(,[0-9.]+)*$" ;

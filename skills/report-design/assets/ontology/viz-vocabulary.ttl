@@ -23,6 +23,10 @@ rd:dashPattern a owl:DatatypeProperty ;
     rdfs:domain skos:Concept ; rdfs:range xsd:string ;
     rdfs:comment "Optional border dash pattern (SVG stroke-dasharray numbers, for example '3,2'); a print-safe cue besides colour."@en .
 
+rd:chipLabel a owl:DatatypeProperty ;
+    rdfs:domain skos:Concept ; rdfs:range xsd:string ;
+    rdfs:comment "Optional short code (1-4 characters) shown as a chip inside nodes by `kind-style: chip`; defaults to the first 3 characters of the name in capitals."@en .
+
 rd:stripes a owl:DatatypeProperty ;
     rdfs:domain skos:Concept ; rdfs:range xsd:integer ;
     rdfs:comment "Optional number of left stripes (1-4); a print-safe cue besides colour."@en .
