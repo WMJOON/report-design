@@ -251,6 +251,11 @@ center: 지속 자산화
 - `sample-charts.md`: 네이티브 차트 `bar`(단순·양방향·누적)와 `dot`(기간 비교), `line`(분기별 추이), A4·16:9 겸용
 - `sample-slides.md`: 16:9 6장 발표 자료 (표지, 리드 문단, 2단·3단·2×2, 파이프라인)
 - `sample-landscape-table.md`: A4 가로 2쪽 표 문서 (9열 비교표 세로 병합, 같은 머리글 표 2개 칼럼 폭 정렬)
+- `sample-process.md`: A4 2쪽 `process` 다이어그램 (담당 조직 lane, 데이터 칩, 검수 게이트, 개념 참조 `~이름`)
+- `sample-process-slides.md`: 16:9 3장 `process` 발표 자료 (표지, 레인 3개·단계 7개 `process` 다이어그램, 개념 참조 구조도)
+- `sample-concepts.md` + `sample-concepts.ttl`: A4 1쪽, 개념 TTL을 `concepts:`로 가리켜 `~이름` 노드에 라벨과 색 지정
+- `sample-architecture-schema.md`: A4 2쪽 구조도(`architecture`)·스키마(`schema`) 예시와 `~종류` 표식 범례
+- `sample-diagrams-extended.md`: 확장 네이티브 다이어그램 8종(`timeline`·`gantt`·`quadrant`·`compare`·`tree`·`funnel`·`pyramid`·`venn`), A4 4쪽과 16:9 9장
 
 ## 디자인 원칙
 

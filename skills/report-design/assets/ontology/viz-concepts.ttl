@@ -1,0 +1,43 @@
+@prefix vc: <https://example.org/ontology/report-design/concept#> .
+@prefix rd: <https://example.org/ontology/report-design#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+# Built-in general-purpose concepts (not tied to any domain). In Markdown: `~Customer`, `~AiAgent`, ...
+# A project concept file (frontmatter `concepts:` or `--concepts`) is searched first, so a project can
+# override any local name below (for example give Customer another colour) without a warning.
+# Start a project file from these with: scripts/init_concepts.py my-concepts.ttl --from Customer,AiAgent
+
+vc:BuiltinConcepts a skos:ConceptScheme ;
+    skos:prefLabel "report-design built-in visualization concepts"@en .
+
+vc:Customer a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
+    skos:prefLabel "고객"@ko , "Customer"@en ;
+    rd:semanticColor rd:vizBlue .
+
+vc:AiAgent a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
+    skos:prefLabel "AI 상담사"@ko , "AI agent"@en ;
+    rd:semanticColor rd:vizGreen .
+
+vc:HumanAgent a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
+    skos:prefLabel "담당자"@ko , "Human agent"@en ;
+    rd:semanticColor rd:vizViolet .
+
+vc:System a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
+    skos:prefLabel "시스템"@ko , "System"@en ;
+    rd:semanticColor rd:vizTeal .
+
+vc:Data a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
+    skos:prefLabel "데이터"@ko , "Data"@en ;
+    rd:semanticColor rd:vizAmber .
+
+vc:Policy a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
+    skos:prefLabel "정책"@ko , "Policy"@en ;
+    rd:semanticColor rd:vizMagenta .
+
+vc:Risk a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
+    skos:prefLabel "위험"@ko , "Risk"@en ;
+    rd:semanticColor rd:vizRose .
+
+vc:External a skos:Concept ; skos:inScheme vc:BuiltinConcepts ;
+    skos:prefLabel "외부"@ko , "External"@en ;
+    rd:semanticColor rd:vizOrange .

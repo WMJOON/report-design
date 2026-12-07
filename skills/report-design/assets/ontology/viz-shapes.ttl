@@ -1,0 +1,35 @@
+@prefix rd: <https://example.org/ontology/report-design#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# SHACL Core shapes for visualization concept files (check with scripts/validate_concepts.py).
+# Validate a concept file together with viz-vocabulary.ttl so rd:semanticColor can be checked against the palette.
+
+rd:VizConceptShape a sh:NodeShape ;
+    sh:targetClass skos:Concept ;
+    sh:property [
+        sh:path skos:prefLabel ;
+        sh:minCount 1 ;
+        sh:languageIn ( "ko" "en" ) ;
+        sh:uniqueLang true ;
+        sh:message "every concept needs a skos:prefLabel (@ko and/or @en), one per language" ;
+    ] ;
+    sh:property [
+        sh:path rd:semanticColor ;
+        sh:minCount 1 ; sh:maxCount 1 ;
+        sh:class rd:VizColor ;
+        sh:message "rd:semanticColor must be exactly one palette colour (rd:vizBlue, rd:vizGreen, ...)" ;
+    ] ;
+    sh:property [
+        sh:path rd:stripes ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ; sh:minInclusive 1 ; sh:maxInclusive 4 ;
+        sh:message "rd:stripes must be an integer 1-4" ;
+    ] ;
+    sh:property [
+        sh:path rd:dashPattern ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ; sh:pattern "^[0-9.]+(,[0-9.]+)*$" ;
+        sh:message "rd:dashPattern must be comma-separated numbers such as 3,2" ;
+    ] .

@@ -42,6 +42,9 @@ DIAGRAM_COLOR_MAP = {
     "accent_tint": RD.diagramAccentTint,
 }
 
+VIZ_NAMES = ("rose", "orange", "amber", "green", "teal", "blue", "violet", "magenta")
+VIZ_TIERS = ("face", "line", "band")
+
 SPACING_MAP = {
     "accent_inset": RD.accentInset,
     "column_gap": RD.columnGap,
@@ -222,8 +225,21 @@ def load_theme(theme_spec):
         if ratio < minimum:
             raise ValueError(f"Diagram contrast {fg}/{bg} is {ratio:.2f}:1 (requires >= {minimum:.1f}:1)")
 
+    viz = {}
+    for n in VIZ_NAMES:
+        got = [g.value(theme, RD[f"viz{n.capitalize()}{t.capitalize()}"]) for t in VIZ_TIERS]
+        if all(v is None for v in got):
+            continue
+        if any(v is None for v in got):
+            raise ValueError(f"{path}: visualization colour '{n}' needs face, line and band")
+        face, line, band = (_check_hex(str(v), f"viz {n}") for v in got)
+        if contrast_ratio(face, dp["muted"]) < 4.5 or contrast_ratio(line, face) < 4.5:
+            raise ValueError(f"{path}: visualization colour '{n}' fails text contrast (face/muted or line/face < 4.5:1)")
+        viz[n] = {"face": face, "line": line, "band": band}
+
     footer_default = g.value(theme, RD.defaultFooterRight)
     return {
+        "viz_palette": viz,
         "font_files": FONT_PROFILES[family],
         "color": color,
         "diagram_palette": dp,
@@ -239,6 +255,7 @@ def load_design_system(layout_spec="document", theme_spec="editorial"):
         "font_files": theme["font_files"],
         "color": theme["color"],
         "diagram_palette": theme["diagram_palette"],
+        "viz_palette": theme["viz_palette"],
         "typography": layout["typography"],
         "spacing": layout["spacing"],
         "growth": layout["growth"],
@@ -246,3 +263,88 @@ def load_design_system(layout_spec="document", theme_spec="editorial"):
         "footer": theme["footer"],
     }
     return tokens, layout
+
+
+# ---------------------------------------------------------------------------------------------
+# Visualization concepts: skos:Concept --rd:semanticColor--> palette name (shared by every
+# native diagram/chart that colours things by meaning; looks come from the theme palette).
+# ---------------------------------------------------------------------------------------------
+BUILTIN_CONCEPTS = Path(__file__).resolve().parent.parent / "assets" / "ontology" / "viz-concepts.ttl"
+
+
+def _local_name(uri):
+    text = str(uri)
+    return re.split(r"[#/]", text.rstrip("/#"))[-1]
+
+
+def _pick_label(labels):
+    """prefLabel by language: ko, then en, then any."""
+    by_lang = {}
+    for lit in labels:
+        by_lang.setdefault((lit.language or "").lower(), str(lit))
+    for lang in ("ko", "en"):
+        if lang in by_lang:
+            return by_lang[lang]
+    return next(iter(by_lang.values()))
+
+
+def read_concept_file(path):
+    """Parse one concept TTL into {local name: {label, label_en, color, dash, stripes, source}}.
+
+    Rules (SHACL twin: assets/ontology/viz-shapes.ttl): every skos:Concept has a prefLabel and exactly one
+    rd:semanticColor that is a palette colour; rd:stripes 1-4 and rd:dashPattern are optional.
+    """
+    from rdflib.namespace import SKOS
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError(f"concepts file not found: {path}")
+    g = Graph()
+    try:
+        g.parse(str(path), format="turtle")
+    except Exception as exc:  # rdflib raises several parser error types
+        raise ValueError(f"{path}: cannot parse concepts TTL ({exc})") from exc
+    out = {}
+    for subj in sorted(g.subjects(RDF.type, SKOS.Concept), key=str):
+        name = _local_name(subj)
+        where = f"{path.name}#{name}"
+        labels = list(g.objects(subj, SKOS.prefLabel))
+        if not labels:
+            raise ValueError(f"{where}: concept has no skos:prefLabel (add a label such as \"고객\"@ko)")
+        colors = list(g.objects(subj, RD.semanticColor))
+        if len(colors) != 1:
+            raise ValueError(f"{where}: needs exactly one rd:semanticColor (found {len(colors)}); "
+                             f"palette colours: {', '.join(VIZ_NAMES)}")
+        cname = _local_name(colors[0])
+        cname = cname[3:].lower() if cname.startswith("viz") else cname.lower()
+        if cname not in VIZ_NAMES:
+            raise ValueError(f"{where}: rd:semanticColor '{_local_name(colors[0])}' is not a palette colour "
+                             f"({', '.join(VIZ_NAMES)})")
+        stripes = g.value(subj, RD.stripes)
+        if stripes is not None:
+            try:
+                stripes = int(stripes)
+            except (TypeError, ValueError):
+                raise ValueError(f"{where}: rd:stripes must be an integer 1-4") from None
+            if not 1 <= stripes <= 4:
+                raise ValueError(f"{where}: rd:stripes must be 1-4 (got {stripes})")
+        dash = g.value(subj, RD.dashPattern)
+        if dash is not None:
+            dash = str(dash).strip()
+            if not re.match(r"^[0-9.]+(,[0-9.]+)*$", dash):
+                raise ValueError(f"{where}: rd:dashPattern must be comma-separated numbers such as 3,2 (got '{dash}')")
+        en = [l for l in labels if (l.language or "").lower() == "en"]
+        out[name] = {"label": _pick_label(labels), "label_en": str(en[0]) if en else "",
+                     "color": cname, "dash": dash, "stripes": stripes, "source": where}
+    return out
+
+
+def load_concepts(project_paths=()):
+    """Concept lookup tables: project files (first file wins on a repeated name) and the built-in set.
+
+    A name is resolved project first, then built in; a project concept overrides a built-in one silently.
+    """
+    project = {}
+    for path in project_paths:
+        for name, concept in read_concept_file(path).items():
+            project.setdefault(name, concept)
+    return {"project": project, "builtin": read_concept_file(BUILTIN_CONCEPTS)}

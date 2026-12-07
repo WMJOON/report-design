@@ -1,0 +1,20 @@
+@prefix pc: <https://example.org/ontology/project-concept#> .
+@prefix rd: <https://example.org/ontology/report-design#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+# Sample project concepts (fictional). Built from `scripts/init_concepts.py ... --from Customer,AiAgent`
+# plus one concept of our own. Searched before the built-in concepts.
+
+pc:Customer a skos:Concept ;
+    skos:prefLabel "고객"@ko , "Customer"@en ;
+    rd:semanticColor rd:vizBlue .
+
+pc:AiAgent a skos:Concept ;
+    skos:prefLabel "AI 상담사"@ko , "AI agent"@en ;
+    rd:semanticColor rd:vizGreen .
+
+pc:Escalation a skos:Concept ;
+    skos:prefLabel "에스컬레이션"@ko , "Escalation"@en ;
+    rd:semanticColor rd:vizOrange ;
+    rd:dashPattern "3,2" ;
+    rd:stripes 2 .

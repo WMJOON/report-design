@@ -11,6 +11,7 @@
 3. **WCAG 2.x 대비비 자동 검증**:
    - `whiteColor` 배경 대비: `primaryColor >= 4.5:1`, `accentColor >= 4.5:1`, `textColor >= 7.0:1`
    - `diagramPaper` 배경 대비: `diagramInk >= 7.0:1`, `diagramAccent >= 4.5:1`, `diagramMuted >= 4.5:1`, `diagramSoft >= 4.5:1`
+4. **시각화 전용 범주형 팔레트(선택, 문서·다이어그램 색과 별개 토큰)**: `rd:viz<이름><Face|Line|Band>` 24개 — 이름은 rose·orange·amber·green·teal·blue·violet·magenta, 면(Face)=옅은 채움, 선(Line)=테두리·글자, 띠(Band)=줄무늬. 일부 이름만 정의하면 그 이름은 세 단계를 모두 가져야 하고, 정의하지 않으면 해당 테마에서는 `@이름`·개념 색을 쓸 수 없습니다(오류). 자동 검증: `Face` 위 `diagramMuted >= 4.5:1`, `Line`의 `Face` 대비 `>= 4.5:1`. 권장 설계: 8색이 같은 명도·채도(OKLCH 면 L≈.945 C≈.03, 선 L≈.46 C≈.115, 띠 L≈.60 C≈.125)에 색상각만 약 45° 간격으로 분산하고, 따뜻한 테마는 따뜻한 쪽, 차가운 테마는 차가운 쪽으로 약 10% 기울입니다. 개념이 이 이름을 가리키는 방법은 `diagram-grammar.md`의 "Colour by meaning"을 보세요. 기존 bar·dot·line 차트 색은 이 팔레트를 쓰지 않습니다.
 
 ---
 

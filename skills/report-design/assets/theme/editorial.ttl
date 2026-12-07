@@ -27,4 +27,31 @@ rd:EditorialTheme a rd:Theme ;
     rd:diagramSoft "#5A6580" ;
     rd:diagramRule "#BFC0C0" ;
     rd:diagramAccent "#BF4520" ;
-    rd:diagramAccentTint "#FBF0EC" .
+    rd:diagramAccentTint "#FBF0EC" ;
+
+    # Categorical visualization palette (separate from document and diagram-accent colours).
+    # 8 hues at matched lightness/chroma (OKLCH), tilted toward the theme tone; face = light fill, line = border/text, band = stripe.
+    rd:vizRoseFace "#FEE6E6" ;
+    rd:vizRoseLine "#8D393D" ;
+    rd:vizRoseBand "#BF5E61" ;
+    rd:vizOrangeFace "#FFE8D9" ;
+    rd:vizOrangeLine "#864400" ;
+    rd:vizOrangeBand "#B86A2B" ;
+    rd:vizAmberFace "#F5EDD5" ;
+    rd:vizAmberLine "#6B5503" ;
+    rd:vizAmberBand "#9B7D07" ;
+    rd:vizGreenFace "#E2F3DF" ;
+    rd:vizGreenLine "#2E6725" ;
+    rd:vizGreenBand "#539249" ;
+    rd:vizTealFace "#D7F4EE" ;
+    rd:vizTealLine "#06665B" ;
+    rd:vizTealBand "#059584" ;
+    rd:vizBlueFace "#E5EDFF" ;
+    rd:vizBlueLine "#3B5398" ;
+    rd:vizBlueBand "#5E7CCB" ;
+    rd:vizVioletFace "#F1E8FE" ;
+    rd:vizVioletLine "#65458C" ;
+    rd:vizVioletBand "#906CBD" ;
+    rd:vizMagentaFace "#FCE5F4" ;
+    rd:vizMagentaLine "#803B6D" ;
+    rd:vizMagentaBand "#B06099" .

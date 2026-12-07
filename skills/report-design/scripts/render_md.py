@@ -45,7 +45,7 @@ from reportlab.platypus import (
     Table,
     TableStyle,
 )
-from ttl_loader import load_design_system
+from ttl_loader import load_concepts, load_design_system
 from svg_diagrams import SVG_DIAGRAM_VARIANTS, build_svg_diagram
 
 
@@ -81,6 +81,9 @@ def parse_args():
                    help="Document layouts. fit: a # / ## section that would overflow the current page starts on a new page "
                         "(sections that fit share a page); h2: every # / ## section after the first starts a new page; "
                         "h3: also at ###. Overrides frontmatter 'section_break'. Default off")
+    p.add_argument("--concepts", action="append", default=[], metavar="TTL",
+                   help="Visualization concepts TTL (skos:Concept + rd:semanticColor) for '~Name' references; repeatable, "
+                        "first file wins, then frontmatter 'concepts:', then the built-in concepts")
     p.add_argument("--export-png-dir", type=Path, help="Optional directory for per-page PNG export")
     p.add_argument("--png-dpi", type=int, default=144, help="PNG DPI (144 = exact 1920x1080 for 16:9 slides)")
     return p.parse_args()
@@ -887,6 +890,7 @@ def validate_structure(meta, blocks, mode):
 
 
 TABLE_MERGE = False
+CONCEPT_PATHS = []  # --concepts files, highest priority first
 SECTION_BREAK = None  # None = take frontmatter 'section_break' (default off); "off" | "fit" | "h2" | "h3"
 
 
@@ -1699,7 +1703,8 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             # architecture / schema: drawn as SVG in points at the content width, then embedded as vector.
             import tempfile
             svg_text, caption = build_svg_diagram(blk["variant"], blk["content"], content_width,
-                                                  tokens["diagram_palette"], presentation=presentation)
+                                                  dict(tokens["diagram_palette"], viz=tokens.get("viz_palette", {}), concepts=tokens.get("concepts")),
+                                                  presentation=presentation)
             with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as tf:
                 tf.write(svg_text)
                 svg_path = Path(tf.name)
@@ -1708,6 +1713,8 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             finally:
                 svg_path.unlink(missing_ok=True)
             max_h = (frame_height * 0.78) if presentation else (frame_height * 0.9)
+            if presentation and caption and blk["variant"] == "process":
+                max_h -= 34.0  # a lane x step grid is tall: leave room for the caption line under it
             # svglib reads unitless SVG sizes as px (x0.75); scale back so 1 SVG unit = 1pt at the text width.
             scale = min(content_width / drawing.width, max_h / drawing.height)
             items = [SvgFlowable(drawing, drawing.width * scale, drawing.height * scale)]
@@ -1953,6 +1960,11 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
     md_text = md_path.read_text(encoding="utf-8")
     meta, blocks = parse_markdown(md_text, mode)
     validate_structure(meta, blocks, mode)
+    concept_paths = [Path(c) for c in CONCEPT_PATHS]  # --concepts (cwd-relative) first, then frontmatter (md-relative)
+    for item in str(meta.get("concepts", "")).split(","):
+        if item.strip():
+            concept_paths.append(md_path.parent / item.strip())
+    tokens["concepts"] = load_concepts(concept_paths)
     section_break = SECTION_BREAK or str(meta.get("section_break", "off")).strip().lower()
     if section_break not in {"off", "fit", "h2", "h3"}:
         raise ValueError(f"frontmatter section_break: expected off, fit, h2 or h3 (got '{section_break}')")
@@ -2069,6 +2081,8 @@ def main():
     ALLOW_BLANK_PAGES = a.allow_blank_pages
     global SECTION_BREAK
     SECTION_BREAK = a.section_break
+    global CONCEPT_PATHS
+    CONCEPT_PATHS = list(a.concepts)
     render_markdown_pdf(
         a.input,
         a.layout,

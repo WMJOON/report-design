@@ -1,0 +1,6 @@
+@prefix pc: <https://example.org/ontology/project-concept#> .
+@prefix rd: <https://example.org/ontology/report-design#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+# NEGATIVE: colour is not in the palette
+pc:Customer a skos:Concept ; skos:prefLabel "고객"@ko ; rd:semanticColor rd:vizPink .

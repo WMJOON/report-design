@@ -1,0 +1,6 @@
+@prefix pc: <https://example.org/ontology/project-concept#> .
+@prefix rd: <https://example.org/ontology/report-design#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+# POSITIVE: Customer recoloured to teal (overrides the built-in blue)
+pc:Customer a skos:Concept ; skos:prefLabel "의뢰인"@ko ; rd:semanticColor rd:vizTeal .

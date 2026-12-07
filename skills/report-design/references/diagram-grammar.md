@@ -295,6 +295,8 @@ caption: 주문 요청이 API를 거쳐 처리 영역과 외부 시스템으로 
 - Node: `- 제목 | 설명(선택) | 열,행` — the title names the node for edges, so titles must be unique. A trailing `*` makes it focal.
 - Zone: `- group 라벨 | 시작열-끝열` (or one column `| 2`). `*` tints the zone with the accent.
 - Edge: `- 출발 > 도착 | 라벨(선택)`. `*` draws it in the accent, `~dashed` dashes it (a return path).
+- Kinds (optional): end a node line with `~이름` (`- 문의 제기 | 설명 | 1,1 ~Customer`, combinable with `*`) to colour it by meaning; see "Colour by meaning" below. Up to 6 kinds per diagram; each kind has a face colour plus a border dash pattern and 1–4 left stripes, so kinds still differ in black-and-white print. A legend (swatch + label per kind used) is drawn under the picture and wraps to extra rows; nodes without a kind stay plain.
+- Edge label line break: a literal backslash-n inside an edge label breaks the line (`- 해결 안내 > 접수 확인 | 해결 안 되면\n담당자 연결`). At most 2 lines; a third line stops the render. Label boxes and gutters are sized from the widest line. Works for `schema` edges too.
 - Edges leave a box side and bend in the gutter between columns; several edges on one side spread out. Boxes in the same row join with a straight line.
 - Text is set in points: node title ≈ body size, description and labels ≈ small size, so the picture reads with the surrounding text. A description wraps to at most 2 lines; a title that does not fit one line stops the render. Up to 4 columns fit A4 comfortably.
 
@@ -327,6 +329,59 @@ legend: 테이블 | 정본 범위 | 제약 | 참조 | 삭제가 전파되는 참
 - Edge: `- 출발 > 도착 | 라벨`, with `*` / `~dashed` as in `architecture`.
 - `frame: 라벨` draws a dashed scope box around all tables. `legend: true` adds a legend; `legend: a | b | c | d | e` renames its five items (card, frame, chip, relation, accent relation).
 - A value that does not fit next to its chip stops the render with the offending line.
+
+### Colour by meaning (`~이름`, 3 layers)
+
+Architecture and process nodes take a colour from what they *are*, not from a hex value. Three layers keep that apart:
+
+1. **Palette** — each theme TTL (`assets/theme/*.ttl`) defines eight named visualization colours `rd:viz<Name><Face|Line|Band>` (rose, orange, amber, green, teal, blue, violet, magenta): face = light fill, line = border/text, band = stripe. This palette is separate from the document colours (primary, accent) and from the diagram-accent tokens; its lightness and chroma are matched (OKLCH) and only the hue varies, tilted slightly warm in `editorial` and cool in `corporate`.
+2. **Meaning** — a concept is a `skos:Concept` with a `skos:prefLabel` (@ko/@en) and `rd:semanticColor rd:vizBlue` (a palette name, never a hex). Optional cues: `rd:dashPattern "3,2"`, `rd:stripes 2`. Vocabulary: `assets/ontology/viz-vocabulary.ttl`; SHACL: `assets/ontology/viz-shapes.ttl`.
+3. **Document** — `~Customer` on a node refers to a concept by local name; label, colour and cues come from TTL.
+
+Lookup for `~Name`, first hit wins: a `kinds:` line of the block, then project concept files (frontmatter `concepts: ./my-concepts.ttl, ./more.ttl`, or `render_md.py --concepts my.ttl`, repeatable; `--concepts` files come first, then frontmatter, in the order written), then the built-in concepts. A project concept silently overrides a built-in one of the same name. A name declared both in a `kinds:` line and in a project concept file is an error; an unknown name is an error with the line path.
+
+Built-in concepts (`assets/ontology/viz-concepts.ttl`; not tied to any domain): `Customer` 고객 (blue), `AiAgent` AI 상담사 (green), `HumanAgent` 담당자 (violet), `System` 시스템 (teal), `Data` 데이터 (amber), `Policy` 정책 (magenta), `Risk` 위험 (rose), `External` 외부 (orange).
+
+Direct form, no TTL needed: `kinds: customer=고객 화행 @blue | ai=AI 상담사 화행 @green` then `~customer` / `~ai`. `@blue` is a palette name; `@#DCEBFA` is a hex face colour that must keep 4.5:1 with the description text (otherwise a line-path error); omit `@…` for the neutral grey auto look. `kinds:` accepts up to 6 entries.
+
+Start a project file from the built-ins and check it:
+
+```
+python3 scripts/init_concepts.py my-concepts.ttl --from Customer,AiAgent   # or --all; refuses to overwrite
+python3 scripts/validate_concepts.py my-concepts.ttl                       # SHACL Core, needs pyshacl
+```
+
+The generated file ends with a commented example for a new concept. Rendering also checks every concept it reads and stops with `my-concepts.ttl#Customer: …` on a missing label, a colour outside the palette, or bad cues. Example: `examples/sample-concepts.md` + `examples/sample-concepts.ttl`. Checks: `tests/test_concepts.py`.
+
+### 18. `process` (lane × step: who does what, with which data and tool)
+
+A grid of lanes (responsible teams, top to bottom) and steps (left to right). Each node shows the lane code, a title, what goes in → out, the tool, and IN/OUT data chips; connectors leave a node on the right and enter the next one from above or below with one right-angle bend (diagram-design process style, drawn as SVG at body-size text).
+
+```diagram process
+eyebrow: PROCESS · 가상 주문 처리
+caption: 검수 단계 두 곳을 지나 출고된다
+lanes: CUS=고객 | OPS=운영팀 | FIN=재무
+steps: 주문 | 확인 | 배정* | 포장 | 결제 | 종료
+data: DB=기록 | LS=작업목록 | FL=문서 | TB=거래표
+kinds: gate=검수 단계 @blue
+- CUS | 1 | 주문 접수 | 장바구니→주문 | 쇼핑몰 | out:DB
+- OPS | 2 | 주문 확인 | 주문→승인 | 지원 데스크 | in:DB out:DB ~gate
+- OPS | 3 | 재고 배정 | 승인→피킹표 | 재고 시스템 | in:DB out:LS *
+- OPS | 4 | 포장 | 피킹→출고 | 포장대 | in:LS out:FL
+- FIN | 5 | 결제 확인 | 출고→청구 | 결제 게이트 | in:FL out:TB ~gate
+- CUS | 6 | 수령 | 청구→종료 | 앱 | in:TB
+- CUS,1 > OPS,2
+- OPS,2 > OPS,3 | focal
+- OPS,3 > OPS,4
+- OPS,4 > FIN,5 | trigger
+- FIN,5 > CUS,6
+```
+
+- `lanes: 코드=이름 | …` (code 1–4 letters/digits, shown on every node of the lane); `steps: 이름 | …` (numbered automatically; a trailing `*` marks the one focal step); `data: 코드=이름 | …` (chip codes of up to 3 characters, at most 5; chip colours come from the visualization palette in declaration order and the legend is drawn automatically).
+- Node: `- 레인코드 | 단계번호 | 제목 | 설명 | 도구 | in:코드 out:코드` — description, tool and chips are optional (leave a field empty with `||` to skip it but keep a later one). Trailing `*` = the one focal node (accent border and code chip); `~이름` = kind, resolved exactly like architecture (see "Colour by meaning"). Title, description and tool each take one line and stop the render with the line path when they do not fit the node.
+- Arrow: `- 레인코드,단계 > 레인코드,단계 | 종류` with kind `normal` (default, grey), `focal` (accent; set automatically for arrows into or out of the focal node) or `trigger` (dashed). Arrows go to a later step; an arrow whose route would cross another node, or that points to an earlier/same step, stops the render — move a node to another step or lane.
+- Limits (checked before rendering): A4 2–5 lanes and 3–6 steps (at 6 steps a title fits about 7 characters); 16:9 2–3 lanes and 3–8 steps. Three lanes plus headline, lead and legend fill a slide; the text size on slides equals the A4 size so a wide grid stays readable. On slides a caption line costs about 34pt of diagram height.
+- Tests: `tests/test_process.py`. Example: `examples/sample-process.md`.
 
 ## 16:9 Slide Mode (`--layout slide`)
 

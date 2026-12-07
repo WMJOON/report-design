@@ -11,7 +11,7 @@ The SVG is embedded through the same svglib path as `![...](x.svg)` images.
 import re
 from xml.sax.saxutils import escape
 
-SVG_DIAGRAM_VARIANTS = {"architecture", "schema"}
+SVG_DIAGRAM_VARIANTS = {"architecture", "schema", "process"}
 
 # Point sizes for A4 documents; slides multiply by SLIDE_SCALE.
 DOC_SIZES = {"title": 8.4, "body": 6.8, "label": 6.2, "group": 6.8, "eyebrow": 6.2,
@@ -60,13 +60,119 @@ def _parse_common_kv(line, data, keys):
     return False
 
 
+MAX_KINDS = 6
+VIZ_NAMES = ("rose", "orange", "amber", "green", "teal", "blue", "violet", "magenta")  # theme visualization palette (face/line/band)
+MUTED_TEXT = "#4F5D75"
+
+
+def _lum(h):
+    h = h.lstrip("#")
+    c = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def _contrast(a, b):
+    la, lb = sorted((_lum(a), _lum(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def _resolve_color(spec, path):
+    """'@blue' preset or '@#DCEBFA' hex -> (fill, band). A hex fill must keep 4.5:1 with the muted body text."""
+    if spec.startswith("#"):
+        if not re.match(r"^#[0-9A-Fa-f]{6}$", spec):
+            raise SvgDiagramError(f"{path}: colour '@{spec}' must be a 6-digit hex such as @#DCEBFA")
+        ratio = _contrast(spec, MUTED_TEXT)
+        if ratio < 4.5:
+            raise SvgDiagramError(f"{path}: fill @{spec} is too dark for node text ({ratio:.1f}:1 with the "
+                                  f"description colour; need 4.5:1). Use a lighter fill or a preset")
+        h = spec.lstrip("#")
+        line = "#%02X%02X%02X" % tuple(round(int(h[i:i + 2], 16) * 0.35 + 0x2D * 0.65) for i in (0, 2, 4))
+        return {"face": spec.upper(), "line": line, "band": line}
+    if spec not in VIZ_NAMES:
+        raise SvgDiagramError(f"{path}: unknown colour '@{spec}' (palette names: {', '.join(VIZ_NAMES)}; or @#RRGGBB)")
+    return spec  # resolved against the theme's visualization palette when drawing
+MAX_LABEL_LINES = 2
+_KIND_KEY = re.compile(r"^[A-Za-z0-9_\uAC00-\uD7A3-]+$")
+
+
+def _edge_label(label, path):
+    """A literal backslash-n in an edge label is a line break; at most 2 lines."""
+    text = label.replace("\\n", "\n")
+    lines = [ln.strip() for ln in text.split("\n")]
+    if len(lines) > MAX_LABEL_LINES:
+        raise SvgDiagramError(f"{path}: edge label has {len(lines)} lines; at most {MAX_LABEL_LINES} "
+                              f"(one \\n) are allowed")
+    if any(not ln for ln in lines) and len(lines) > 1:
+        raise SvgDiagramError(f"{path}: edge label has an empty line around \\n")
+    return "\n".join(lines)
+
+
+def _label_lines(label):
+    return label.split("\n") if label else []
+
+
+def _label_width(label, size, bold=False):
+    return max([_measure(ln, size, bold) for ln in _label_lines(label)] + [0.0])
+
+
+def _parse_kinds(value, path):
+    """'customer=고객 화행 | ai=AI 상담사 화행' -> ordered [(key, label)], at most MAX_KINDS."""
+    kinds = []
+    for part in value.split("|"):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" not in part:
+            raise SvgDiagramError(f"{path}: kinds entry '{part}' must be '종류=표시 라벨'")
+        key, label = [x.strip() for x in part.split("=", 1)]
+        color = None
+        mc = re.search(r"\s+@(\S+)$", label)
+        if mc:
+            color, label = _resolve_color(mc.group(1), path), label[:mc.start()].strip()
+        if not _KIND_KEY.match(key):
+            raise SvgDiagramError(f"{path}: kind name '{key}' may use letters, digits, '_' and '-' only")
+        if not label:
+            raise SvgDiagramError(f"{path}: kind '{key}' needs a display label ('{key}=라벨')")
+        if any(k[0] == key for k in kinds):
+            raise SvgDiagramError(f"{path}: kind '{key}' is declared twice")
+        kinds.append((key, label, color))
+    if not kinds:
+        raise SvgDiagramError(f"{path}: kinds needs at least one '종류=표시 라벨'")
+    if len(kinds) > MAX_KINDS:
+        raise SvgDiagramError(f"{path}: {len(kinds)} kinds declared; at most {MAX_KINDS} are allowed "
+                              f"(colour, border and band cues stop being distinguishable)")
+    return kinds
+
+
+def _split_node_tail(item):
+    """Strip trailing flags from a node line: '*' (focal) and '~kind' (kind marker; '~dashed' is ignored)."""
+    focal, kind = False, None
+    s = item.rstrip()
+    while True:
+        m = re.search(r"(?:\s+|(?<=\d))\*\s*$", s)
+        if m:
+            focal, s = True, s[:m.start()].rstrip()
+            continue
+        m = re.search(r"\s+~([^\s|*~]+)\s*$", s)
+        if m:
+            if m.group(1) != "dashed":
+                kind = m.group(1)
+            s = s[:m.start()].rstrip()
+            continue
+        break
+    return s, focal, kind
+
+
 def parse_architecture(body):
     data = {"variant": "architecture", "groups": [], "nodes": [], "edges": []}
     for n, raw in enumerate(body.splitlines()):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        if _parse_common_kv(line, data, {"eyebrow", "caption"}):
+        if _parse_common_kv(line, data, {"eyebrow", "caption", "kinds"}):
+            if "kinds" in data and isinstance(data["kinds"], str):
+                data["kinds"] = _parse_kinds(data["kinds"], f"diagram(architecture).line[{n + 1}]")
             continue
         if not line.startswith("- "):
             raise SvgDiagramError(f"diagram(architecture).line[{n + 1}]: expected '- ...' or 'eyebrow:'; got '{line}'")
@@ -86,19 +192,22 @@ def parse_architecture(body):
             text, focal, dashed = _split_flags(item)
             parts = [p.strip() for p in text.split("|")]
             src, dst = [p.strip() for p in parts[0].split(" > ", 1)]
-            data["edges"].append({"src": src, "dst": dst, "label": parts[1] if len(parts) > 1 else "",
+            data["edges"].append({"src": src, "dst": dst,
+                                  "label": _edge_label(parts[1], path) if len(parts) > 1 else "",
                                   "focal": focal, "dashed": dashed, "path": path})
         else:
-            text, focal, _ = _split_flags(item)
+            item2, focal2, kind = _split_node_tail(item)
+            text, focal, _ = _split_flags(item2)
+            focal = focal or focal2
             parts = [p.strip() for p in text.split("|")]
             if len(parts) not in (2, 3):
                 raise SvgDiagramError(f"{path}: node needs '제목 | 설명 | 열,행' (설명은 생략 가능)")
             c, r = _parse_cell(parts[-1], path)
             data["nodes"].append({"title": parts[0], "body": parts[1] if len(parts) == 3 else "",
-                                  "col": c, "row": r, "focal": focal, "path": path})
+                                  "col": c, "row": r, "focal": focal, "kind": kind, "path": path})
     if not data["nodes"]:
         raise SvgDiagramError("diagram(architecture): at least one node is required")
-    return data
+    return data  # '~kind' names are resolved at build time (kinds: line, concept TTL, built-in concepts)
 
 
 def parse_schema(body):
@@ -141,7 +250,8 @@ def parse_schema(body):
             text, focal, dashed = _split_flags(item)
             parts = [p.strip() for p in text.split("|")]
             src, dst = [p.strip() for p in parts[0].split(" > ", 1)]
-            data["edges"].append({"src": src, "dst": dst, "label": parts[1] if len(parts) > 1 else "",
+            data["edges"].append({"src": src, "dst": dst,
+                                  "label": _edge_label(parts[1], path) if len(parts) > 1 else "",
                                   "focal": focal, "dashed": dashed, "path": path})
             current = None
         else:
@@ -177,10 +287,13 @@ class _Svg:
 
     def label_box(self, x, y, t, size, fill, bold=True):
         """Edge label on a white-out box in the colour of the area under it."""
-        tw = _measure(t, size, bold)
-        bg = self.bg_at(x, y - size * 0.3)
-        self.rect(x - tw / 2 - 2.5, y - size * 0.95, tw + 5, size * 1.35, fill=bg)
-        self.text(x, y, t, size, fill, bold=bold, anchor="middle")
+        lines = _label_lines(t)
+        extra = (len(lines) - 1) * size * 1.2
+        tw = _label_width(t, size, bold)
+        bg = self.bg_at(x, y - size * 0.3 - extra / 2)
+        self.rect(x - tw / 2 - 2.5, y - size * 0.95 - extra, tw + 5, size * 1.35 + extra, fill=bg)
+        for i, ln in enumerate(lines):
+            self.text(x, y - extra + i * size * 1.2, ln, size, fill, bold=bold, anchor="middle")
 
     def line_label(self, x, line_y, t, size, fill, outer, bold=True):
         """Label sitting on a frame line: erase only the line under it, so neither side gets a notch."""
@@ -322,7 +435,7 @@ def _draw_edges(svg, routed):
         segs = list(zip(pts, pts[1:]))
         (xa, ya), (xb, yb) = max(segs, key=lambda sg: abs(sg[0][0] - sg[1][0]) + abs(sg[0][1] - sg[1][1]))
         color = p["accent"] if e["focal"] else p["muted"]
-        half = _measure(e["label"], s["label"], e["focal"]) / 2 + 3.5
+        half = _label_width(e["label"], s["label"], e["focal"]) / 2 + 3.5
         if abs(ya - yb) < 0.5:
             # slide the label along the segment so its box does not sit on a zone border
             edges_x = [x for rx, ry, rw, rh, _ in svg.regions if ry <= ya <= ry + rh for x in (rx, rx + rw)]
@@ -336,7 +449,8 @@ def _draw_edges(svg, routed):
             svg.label_box(cx, ya - 2.2, e["label"], s["label"], color, bold=e["focal"])
         else:
             edges_y = [y for rx, ry, rw, rh, _ in svg.regions if rx <= xa <= rx + rw for y in (ry, ry + rh)]
-            hh = s["label"] * 0.8
+            nl = len(_label_lines(e["label"]))
+            hh = s["label"] * 0.8 + (nl - 1) * s["label"] * 0.6
             lo, hi = min(ya, yb) + hh, max(ya, yb) - hh
             cy = (ya + yb) / 2
             if lo <= hi:
@@ -344,7 +458,8 @@ def _draw_edges(svg, routed):
                 free = [y for y in steps if all(abs(y - by) > hh for by in edges_y)]
                 if free:
                     cy = min(free, key=lambda y: abs(y - (ya + yb) / 2))
-            svg.label_box(xa, cy + s["label"] * 0.35, e["label"], s["label"], color, bold=e["focal"])
+            svg.label_box(xa, cy + s["label"] * 0.35 + (nl - 1) * s["label"] * 0.6, e["label"], s["label"],
+                          color, bold=e["focal"])
 
 
 def _wrap(text, size, limit, max_lines, path):
@@ -400,6 +515,113 @@ def _finish(svg, eyebrow, content_h):
     return svg.svg(h)
 
 
+def _mix(hex_color, amount):
+    """Blend a palette colour toward white (amount = share of the colour kept)."""
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    return "#%02X%02X%02X" % tuple(round(255 - (255 - c) * amount) for c in (r, g, b))
+
+
+STRIPE_W, STRIPE_GAP = 1.4, 0.9
+
+
+def _resolve_kinds(data, p, where):
+    """One place that turns '~name' node references into legend entries (architecture and process alike).
+
+    Lookup per name: a `kinds:` line of the block, else a project concept TTL, else a built-in concept.
+    A `kinds:` name that also exists in a project concept file is a conflict (error). Returns
+    (kinds [(key, label, colour)], extras {key: {dash, stripes}}); legend order = kinds: lines, then
+    concepts by first use.
+    """
+    kinds = list(data.get("kinds", []))
+    cs = p.get("concepts") or {"project": {}, "builtin": {}}
+    extras, keys = {}, {k[0] for k in kinds}
+    for nd in data["nodes"]:
+        name = nd.get("kind")
+        if not name:
+            continue
+        if name in {k[0] for k in data.get("kinds", [])}:
+            if name in cs["project"]:
+                raise SvgDiagramError(f"{nd['path']}: kind '~{name}' is declared by a kinds: line and by the project "
+                                      f"concepts file ({cs['project'][name]['source']}); remove one of them")
+            continue
+        if name in keys:
+            continue
+        concept = cs["project"].get(name) or cs["builtin"].get(name)
+        if concept is None:
+            known = ", ".join(list(cs["project"]) + [n for n in cs["builtin"] if n not in cs["project"]])
+            raise SvgDiagramError(f"{nd['path']}: kind '~{name}' is not defined (kinds: line, concept file or "
+                                  f"built-in concept; known concepts: {known})")
+        keys.add(name)
+        kinds.append((name, concept["label"], concept["color"]))
+        extras[name] = {"dash": concept["dash"], "stripes": concept["stripes"]}
+    if len(kinds) > MAX_KINDS:
+        raise SvgDiagramError(f"{where}: {len(kinds)} kinds in use; at most {MAX_KINDS} are allowed")
+    return kinds, extras
+
+
+def _kind_styles(kinds, p, extras=None):
+    """Per-kind look from the theme palette only (no accent: it stays reserved for focal marks).
+
+    Print-safe cues besides fill: border dash pattern and the number of left stripes (1..4).
+    """
+    base = [
+        ("#FFFFFF", p["ink"]),
+        (_mix(p["muted"], 0.18), p["muted"]),
+        (p["paper_2"], p["soft"]),
+        (_mix(p["ink"], 0.14), p["ink"]),
+        ("#FFFFFF", p["muted"]),
+        (p["paper_2"], p["ink"]),
+    ]
+    dashes = [None, "3,2", "1,1.8", "6,1.8,1.2,1.8", "8,2.4", "2,2,2,2,6,2"]
+    out = {}
+    for i, (key, label, color) in enumerate(kinds):
+        if isinstance(color, str):
+            viz = p.get("viz", {})
+            if color not in viz:
+                raise SvgDiagramError(f"diagram(architecture).kinds: theme has no visualization colour '{color}'")
+            color = viz[color]
+        if color:
+            fill, band, line = color["face"], color["band"], color["line"]
+        else:
+            (fill, band), line = base[i], p["ink"]
+        ex = (extras or {}).get(key, {})
+        out[key] = {"fill": fill, "band": band, "line": line, "dash": ex.get("dash") or dashes[i],
+                    "stripes": ex.get("stripes") or i % 4 + 1, "label": label}
+    return out
+
+
+def _stripes_width(n):
+    return n * STRIPE_W + max(n - 1, 0) * STRIPE_GAP
+
+
+def _draw_stripes(svg, x, y, h, color, n):
+    for i in range(n):
+        svg.rect(x + 2.4 + i * (STRIPE_W + STRIPE_GAP), y + 3.5, STRIPE_W, h - 7.0, fill=color)
+
+
+def _draw_kind_legend(svg, styles, top, width, pad, path):
+    """Colour/border/stripe swatches + labels under the picture; wraps to new rows, returns the height used."""
+    s, p = svg.s, svg.p
+    size = s["legend"]
+    sw_w, sw_h = 17.0, size * 1.35
+    row_h = size * 1.35 + 4.0
+    x, y, rows = pad, top, 1
+    for key, st in styles.items():
+        item_w = sw_w + 4 + _measure(st["label"], size)
+        if item_w > width - 2 * pad:
+            raise SvgDiagramError(f"{path}: kind label '{st['label']}' is wider than the picture; shorten it")
+        if x > pad and x + item_w > width - pad:
+            x, y, rows = pad, y + row_h, rows + 1
+        svg.rect(x, y, sw_w, sw_h, fill=st["fill"], stroke=st["line"], sw=0.7, rx=2, dash=st["dash"])
+        sx = x + 1.6
+        for i in range(st["stripes"]):
+            svg.rect(sx + i * (STRIPE_W * 0.75 + 0.6), y + 1.8, STRIPE_W * 0.75, sw_h - 3.6, fill=st["band"])
+        svg.text(x + sw_w + 4, y + sw_h * 0.75, st["label"], size, p["muted"])
+        x += item_w + 14
+    return rows * row_h
+
+
 def build_architecture(data, width, palette, sizes):
     svg = _Svg(width, palette, sizes)
     p, s = palette, sizes
@@ -411,11 +633,14 @@ def build_architecture(data, width, palette, sizes):
     nrows = max(n["row"] for n in data["nodes"])
     inner = width - 2 * pad
     col_w = inner / ncols
-    label_w = max([_measure(e["label"], s["label"], e["focal"]) for e in data["edges"] if e["label"]] + [0])
+    label_w = max([_label_width(e["label"], s["label"], e["focal"]) for e in data["edges"] if e["label"]] + [0])
+    kinds, kextra = _resolve_kinds(data, p, "diagram(architecture).kinds")
+    kstyle = _kind_styles(kinds, p, kextra) if kinds else {}
+    tx = max(7.0, 6.0 + _stripes_width(max(st["stripes"] for st in kstyle.values()))) if kinds else 7.0  # clears the stripes
     # zones hug their nodes (5pt), so the gutter must hold a label between two zone borders
     gutter = min(max(col_w * 0.2, 22.0, label_w + (20.0 if data["groups"] else 10.0)), col_w * 0.45)
     node_w = col_w - gutter
-    bodies = {n["title"]: (_wrap(n["body"], s["body"], node_w - 14, 2, n["path"] + ".body") if n["body"] else [])
+    bodies = {n["title"]: (_wrap(n["body"], s["body"], node_w - 7 - tx, 2, n["path"] + ".body") if n["body"] else [])
               for n in data["nodes"]}
     body_lines = max(len(v) for v in bodies.values())
     node_h = 7.0 + s["title"] + (4.0 + body_lines * (s["body"] + 2.4) if body_lines else 0) + 6.0
@@ -428,7 +653,7 @@ def build_architecture(data, width, palette, sizes):
         x = pad + (n["col"] - 1) * col_w + gutter / 2
         y = y0 + (n["row"] - 1) * (node_h + row_gap)
         boxes[n["title"]] = {"x": x, "y": y, "w": node_w, "h": node_h, "col": n["col"], "row": n["row"]}
-        _check(n["title"], s["title"], node_w - 14, n["path"] + ".title", bold=True)
+        _check(n["title"], s["title"], node_w - 7 - tx, n["path"] + ".title", bold=True)
     bottom = y0 + nrows * node_h + (nrows - 1) * row_gap + 8.0
     for g in data["groups"]:
         gx = pad + (g["c1"] - 1) * col_w + gutter / 2 - 5.0
@@ -442,18 +667,25 @@ def build_architecture(data, width, palette, sizes):
                        p["accent"] if g["focal"] else p["muted"], p["paper"])
     for n in data["nodes"]:
         b = boxes[n["title"]]
-        svg.rect(b["x"], b["y"], b["w"], b["h"], fill="#FFFFFF",
-                 stroke=p["accent"] if n["focal"] else p["ink"], sw=0.95 if n["focal"] else 0.7, rx=3)
+        ks = kstyle.get(n["kind"]) if n.get("kind") else None
+        svg.rect(b["x"], b["y"], b["w"], b["h"], fill=ks["fill"] if ks else "#FFFFFF",
+                 stroke=p["accent"] if n["focal"] else (ks["line"] if ks else p["ink"]),
+                 sw=0.95 if n["focal"] else 0.7, rx=3, dash=ks["dash"] if ks else None)
+        if ks:
+            _draw_stripes(svg, b["x"], b["y"], b["h"], ks["band"], ks["stripes"])
         ty = b["y"] + 7.0 + s["title"]
-        svg.text(b["x"] + 7, ty, n["title"], s["title"], p["ink"], bold=True)
+        svg.text(b["x"] + tx, ty, n["title"], s["title"], p["ink"], bold=True)
         for k, ln in enumerate(bodies[n["title"]]):
-            svg.text(b["x"] + 7, ty + 4.0 + s["body"] + k * (s["body"] + 2.4), ln, s["body"], p["muted"])
+            svg.text(b["x"] + tx, ty + 4.0 + s["body"] + k * (s["body"] + 2.4), ln, s["body"], p["muted"])
     for e in data["edges"]:
         for end in ("src", "dst"):
             if e[end] not in boxes:
                 raise SvgDiagramError(f"{e['path']}: unknown node '{e[end]}' (use a node title)")
     _draw_edges(svg, _route(data["edges"], boxes, gutter))
-    return _finish(svg, data.get("eyebrow"), bottom + 4.0)
+    end = bottom + 4.0
+    if kstyle:
+        end += 4.0 + _draw_kind_legend(svg, kstyle, end + 2.0, width, pad, "diagram(architecture).kinds")
+    return _finish(svg, data.get("eyebrow"), end)
 
 
 def build_schema(data, width, palette, sizes):
@@ -468,7 +700,7 @@ def build_schema(data, width, palette, sizes):
     inner = width - 2 * pad - (8 if frame else 0)
     x_off = pad + (4 if frame else 0)
     col_w = inner / ncols
-    label_w = max([_measure(e["label"], s["label"], e["focal"]) for e in data["edges"] if e["label"]] + [0])
+    label_w = max([_label_width(e["label"], s["label"], e["focal"]) for e in data["edges"] if e["label"]] + [0])
     gutter = min(max(col_w * 0.2, 24.0, label_w + 6.0), col_w * 0.27)
     tw = col_w - gutter
     head_h = s["head"] + 9.0
@@ -569,6 +801,330 @@ def build_schema(data, width, palette, sizes):
     return _finish(svg, data.get("eyebrow"), end)
 
 
+# --------------------------------------------------------------------------------------
+# process: lane x step grid (who does what, which data goes in/out, which tool)
+# --------------------------------------------------------------------------------------
+PROCESS_LIMITS = {  # (min, max) per layout
+    "document": {"lanes": (2, 5), "steps": (3, 6), "data": 5},
+    "presentation": {"lanes": (2, 3), "steps": (3, 8), "data": 5},
+}
+_PROC_KEY = re.compile(r"^[A-Za-z0-9]{1,4}$")
+PROCESS_SLIDE_SCALE = 1.0
+DATA_CHIP_COLORS = ("blue", "green", "amber", "rose", "violet")  # visualization palette names, by declaration order
+
+
+def _kv_pairs(value, path, what, max_key=None):
+    out = []
+    for part in value.split("|"):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" not in part:
+            raise SvgDiagramError(f"{path}: {what} entry '{part}' must be '코드=이름'")
+        k, v = [x.strip() for x in part.split("=", 1)]
+        if not k or not v:
+            raise SvgDiagramError(f"{path}: {what} entry '{part}' needs both a code and a name")
+        if not _PROC_KEY.match(k) or (max_key and len(k) > max_key):
+            raise SvgDiagramError(f"{path}: {what} code '{k}' must be 1-{max_key or 4} letters/digits")
+        if any(k.upper() == o[0].upper() for o in out):
+            raise SvgDiagramError(f"{path}: {what} code '{k}' is declared twice")
+        out.append((k, v))
+    if not out:
+        raise SvgDiagramError(f"{path}: {what} needs at least one '코드=이름'")
+    return out
+
+
+def _parse_endpoint(token, path):
+    m = re.match(r"^\s*([A-Za-z0-9]{1,4})\s*,\s*(\d+)\s*$", token)
+    if not m:
+        raise SvgDiagramError(f"{path}: arrow end must be '레인코드,단계' (for example CUS,2); got '{token}'")
+    return m.group(1).upper(), int(m.group(2))
+
+
+def parse_process(body):
+    data = {"variant": "process", "lanes": [], "steps": [], "datas": [], "nodes": [], "arrows": []}
+    for n, raw in enumerate(body.splitlines()):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        path = f"diagram(process).line[{n + 1}]"
+        m = re.match(r"^([a-z_]+)\s*:\s*(.*)$", line)
+        if m and m.group(1) in {"eyebrow", "caption", "kinds", "lanes", "steps", "data"}:
+            key, val = m.group(1), m.group(2).strip()
+            if key in ("eyebrow", "caption"):
+                data[key] = val
+            elif key == "kinds":
+                data["kinds"] = _parse_kinds(val, path)
+            elif key == "lanes":
+                data["lanes"] = [{"key": k.upper(), "name": v} for k, v in _kv_pairs(val, path, "lane")]
+            elif key == "data":
+                data["datas"] = [{"code": k.upper(), "name": v} for k, v in _kv_pairs(val, path, "data", 3)]
+            else:
+                steps = []
+                for part in val.split("|"):
+                    label, focal, _ = _split_flags(part)
+                    if label:
+                        steps.append({"label": label, "focal": focal})
+                if not steps:
+                    raise SvgDiagramError(f"{path}: steps needs at least one label")
+                data["steps"] = steps
+            continue
+        if not line.startswith("- "):
+            raise SvgDiagramError(f"{path}: expected '- ...' or one of lanes:/steps:/data:/kinds:/eyebrow:; got '{line}'")
+        item = line[2:].strip()
+        if " > " in item.split("|")[0]:
+            parts = [x.strip() for x in item.split("|")]
+            a, b = [x.strip() for x in parts[0].split(" > ", 1)]
+            style = (parts[1] if len(parts) > 1 else "normal").lower()
+            if style not in ("normal", "focal", "trigger"):
+                raise SvgDiagramError(f"{path}: arrow style must be normal, focal or trigger; got '{style}'")
+            data["arrows"].append({"src": _parse_endpoint(a, path), "dst": _parse_endpoint(b, path),
+                                   "style": style, "path": path})
+            continue
+        item2, focal, kind = _split_node_tail(item)
+        parts = [x.strip() for x in item2.split("|")]
+        if not 3 <= len(parts) <= 6:
+            raise SvgDiagramError(f"{path}: node needs '레인코드 | 단계 | 제목 | 설명 | 도구 | in:코드 out:코드' "
+                                  f"(설명·도구·칩은 생략 가능)")
+        parts += [""] * (6 - len(parts))
+        if not re.match(r"^\d+$", parts[1]):
+            raise SvgDiagramError(f"{path}: step must be a number (1 = first step); got '{parts[1]}'")
+        chips = {"in": None, "out": None}
+        if parts[5]:
+            for tok in parts[5].split():
+                mc = re.match(r"^(in|out):([A-Za-z0-9]{1,3})$", tok)
+                if not mc:
+                    raise SvgDiagramError(f"{path}: chips must look like 'in:DB out:LS'; got '{tok}'")
+                chips[mc.group(1)] = mc.group(2).upper()
+        data["nodes"].append({"lane": parts[0].upper(), "step": int(parts[1]), "title": parts[2], "sub": parts[3],
+                              "tool": parts[4], "chips": chips, "focal": focal, "kind": kind, "path": path})
+    return data
+
+
+def _validate_process(data, presentation):
+    lim = PROCESS_LIMITS["presentation" if presentation else "document"]
+    mode = "16:9" if presentation else "A4"
+    base = "diagram(process)"
+    if not data["lanes"]:
+        raise SvgDiagramError(f"{base}: 'lanes: 코드=이름 | ...' is required")
+    if not data["steps"]:
+        raise SvgDiagramError(f"{base}: 'steps: 단계 | 단계 | ...' is required")
+    if not data["nodes"]:
+        raise SvgDiagramError(f"{base}: at least one node is required")
+    lo, hi = lim["lanes"]
+    if not lo <= len(data["lanes"]) <= hi:
+        raise SvgDiagramError(f"{base}.lanes: {len(data['lanes'])} lanes; {mode} allows {lo}-{hi}")
+    lo, hi = lim["steps"]
+    if not lo <= len(data["steps"]) <= hi:
+        raise SvgDiagramError(f"{base}.steps: {len(data['steps'])} steps; {mode} allows {lo}-{hi}")
+    if len(data["datas"]) > lim["data"]:
+        raise SvgDiagramError(f"{base}.data: {len(data['datas'])} data codes; at most {lim['data']}")
+    if sum(1 for st in data["steps"] if st["focal"]) > 1:
+        raise SvgDiagramError(f"{base}.steps: only one step may be marked focal (*)")
+    if sum(1 for nd in data["nodes"] if nd["focal"]) > 1:
+        raise SvgDiagramError(f"{base}: only one node may be marked focal (*)")
+    lanes = {l["key"]: i for i, l in enumerate(data["lanes"])}
+    codes = {d["code"] for d in data["datas"]}
+    seen = {}
+    for nd in data["nodes"]:
+        if nd["lane"] not in lanes:
+            raise SvgDiagramError(f"{nd['path']}: unknown lane '{nd['lane']}' (lanes: {', '.join(lanes)})")
+        if not 1 <= nd["step"] <= len(data["steps"]):
+            raise SvgDiagramError(f"{nd['path']}: step {nd['step']} is outside 1-{len(data['steps'])}")
+        if (nd["lane"], nd["step"]) in seen:
+            raise SvgDiagramError(f"{nd['path']}: cell {nd['lane']},{nd['step']} already holds a node")
+        seen[(nd["lane"], nd["step"])] = nd
+        nd["row"], nd["col"] = lanes[nd["lane"]], nd["step"] - 1
+        for side in ("in", "out"):
+            c = nd["chips"][side]
+            if c and c not in codes:
+                raise SvgDiagramError(f"{nd['path']}: data code '{c}' is not declared (add 'data: {c}=이름 | ...')")
+    focal_cell = next(((nd["lane"], nd["step"]) for nd in data["nodes"] if nd["focal"]), None)
+    for a in data["arrows"]:
+        for end in ("src", "dst"):
+            if a[end] not in seen:
+                raise SvgDiagramError(f"{a['path']}: no node at {a[end][0]},{a[end][1]} (arrow ends must be nodes)")
+        (sl, ss), (dl, ds) = a["src"], a["dst"]
+        if ds <= ss and not (sl == dl and ds == ss):
+            raise SvgDiagramError(f"{a['path']}: an arrow must go to a later step (step {ss} -> {ds})")
+        if sl == dl and ds <= ss:
+            raise SvgDiagramError(f"{a['path']}: a node cannot point to itself")
+        a["focal"] = a["style"] == "focal" or (focal_cell is not None and focal_cell in (a["src"], a["dst"]))
+        # the right-angle route must not cross other nodes
+        r1, r2 = lanes[sl], lanes[dl]
+        if r1 == r2:
+            blockers = [(sl, c) for c in range(ss + 1, ds) if (sl, c) in seen]
+        else:
+            blockers = [(sl, c) for c in range(ss + 1, ds + 1) if (sl, c) in seen]
+            blockers += [(data["lanes"][r]["key"], ds) for r in range(min(r1, r2) + 1, max(r1, r2))
+                         if (data["lanes"][r]["key"], ds) in seen]
+        if blockers:
+            raise SvgDiagramError(f"{a['path']}: the arrow would cross node {blockers[0][0]},{blockers[0][1]}; "
+                                  f"move a node to another step or lane")
+
+
+def build_process(data, width, palette, sizes, presentation=False):
+    _validate_process(data, presentation)
+    svg = _Svg(width, palette, sizes)
+    p, s = palette, sizes
+    pad = 10.0
+    top = _panel(svg, data.get("eyebrow"))
+    lanes, steps, nodes = data["lanes"], data["steps"], data["nodes"]
+    nl, ns = len(lanes), len(steps)
+    kinds, kextra = _resolve_kinds(data, p, "diagram(process).kinds")
+    kstyle = _kind_styles(kinds, p, kextra) if kinds else {}
+    tx = max(5.0, 4.0 + _stripes_width(max(st["stripes"] for st in kstyle.values()))) if kinds else 5.0
+    # lane label column: lane name (bold) with its code under it
+    name_w = max(_measure(l["name"], s["label"], True) for l in lanes)
+    label_w = min(max(name_w + 10.0, 34.0 * (s["label"] / 6.2)), width * 0.2)
+    for l in lanes:
+        _check(l["name"], s["label"], label_w - 6, f"diagram(process).lanes '{l['name']}'", bold=True)
+    x0 = pad + label_w
+    slot = (width - pad - x0) / ns
+    node_w = slot - 8.0
+    r = s["label"] * 0.85
+    head_h = 2 * r + 3.0 + s["eyebrow"] + 6.0
+    has_sub = any(nd["sub"] for nd in nodes)
+    has_tool = any(nd["tool"] for nd in nodes)
+    has_chips = any(nd["chips"]["in"] or nd["chips"]["out"] for nd in nodes)
+    ch = s["chip"] + 3.4
+    node_h = 3.0 + ch + 2.0 + s["body"] * 1.2
+    if has_sub:
+        node_h += s["label"] * 1.3
+    if has_tool:
+        node_h += s["label"] * 1.3
+    if has_chips:
+        node_h += ch + 2.0
+    node_h += 3.0
+    lane_h = node_h + 10.0
+    y0 = top + head_h
+    ybot = y0 + nl * lane_h
+    # lane bands, dividers, label column
+    for k, l in enumerate(lanes):
+        ly = y0 + k * lane_h
+        if k % 2 == 0:
+            svg.rect(x0 - 2, ly, width - pad - x0 + 2, lane_h, fill=p["paper_2"])
+            svg.regions.append((x0 - 2, ly, width - pad - x0 + 2, lane_h, p["paper_2"]))
+        cy = ly + lane_h / 2
+        svg.text(pad + label_w / 2, cy - 0.5, l["name"], s["label"], p["muted"], bold=True, anchor="middle")
+        svg.text(pad + label_w / 2, cy + s["chip"] + 2.5, l["key"], s["chip"], p["soft"], anchor="middle")
+    for k in range(nl + 1):
+        svg.out.append(f'<line x1="{pad:.2f}" y1="{y0 + k * lane_h:.2f}" x2="{width - pad:.2f}" y2="{y0 + k * lane_h:.2f}" '
+                       f'stroke="{p["rule"]}" stroke-width="0.5"/>')
+    svg.out.append(f'<line x1="{x0 - 2:.2f}" y1="{y0:.2f}" x2="{x0 - 2:.2f}" y2="{ybot:.2f}" stroke="{p["rule"]}" stroke-width="0.7"/>')
+    # step header
+    for j, st in enumerate(steps):
+        cx = x0 + j * slot + slot / 2
+        col_t = p["accent"] if st["focal"] else p["muted"]
+        svg.out.append(f'<circle cx="{cx:.2f}" cy="{top + r:.2f}" r="{r:.2f}" fill="{p["accent_tint"] if st["focal"] else p["rule"]}" '
+                       f'stroke="{p["accent"] if st["focal"] else "none"}" stroke-width="0.7"/>')
+        svg.text(cx, top + r + s["chip"] * 0.36, str(j + 1), s["chip"] * 1.05, p["accent"] if st["focal"] else p["ink"],
+                 bold=True, anchor="middle")
+        _check(st["label"], s["eyebrow"], slot - 3, f"diagram(process).steps '{st['label']}'", bold=st["focal"])
+        svg.text(cx, top + 2 * r + 3.0 + s["eyebrow"] * 0.85, st["label"], s["eyebrow"], col_t, bold=st["focal"], anchor="middle")
+    # node boxes
+    lane_idx = {l["key"]: i for i, l in enumerate(lanes)}
+    boxes = {}
+    for nd in nodes:
+        bx = x0 + nd["col"] * slot + 4.0
+        by = y0 + nd["row"] * lane_h + (lane_h - node_h) / 2
+        boxes[(nd["lane"], nd["step"])] = {"x": bx, "y": by, "w": node_w, "h": node_h, "nd": nd}
+        tw = node_w - tx - 4.0
+        _check(nd["title"], s["body"], tw, nd["path"] + ".title", bold=True)
+        if nd["sub"]:
+            _check(nd["sub"], s["label"], tw, nd["path"] + ".sub")
+        if nd["tool"]:
+            _check(nd["tool"], s["label"], tw, nd["path"] + ".tool")
+    # connectors first (z-order), then nodes over them
+    used_styles = set()
+    for a in data["arrows"]:
+        sb, db = boxes[a["src"]], boxes[a["dst"]]
+        sx, sy = sb["x"] + sb["w"], sb["y"] + sb["h"] / 2
+        style = "focal" if a["focal"] else a["style"]
+        used_styles.add(style)
+        color = p["accent"] if style == "focal" else p["muted"]
+        sw_ = 1.0 if style == "focal" else 0.8
+        if a["src"][0] == a["dst"][0]:
+            pts = [(sx, sy), (db["x"], sy)]
+        else:
+            dcx = db["x"] + db["w"] / 2
+            ey = db["y"] if db["y"] > sy else db["y"] + db["h"]
+            pts = [(sx, sy), (dcx, sy), (dcx, ey)]
+        svg.arrow(pts, color, sw_, dashed=(style == "trigger"))
+    for nd in nodes:
+        b = boxes[(nd["lane"], nd["step"])]
+        ks = kstyle.get(nd["kind"]) if nd["kind"] else None
+        fill = p["accent_tint"] if nd["focal"] else (ks["fill"] if ks else "#FFFFFF")
+        stroke = p["accent"] if nd["focal"] else (ks["line"] if ks else p["ink"])
+        svg.rect(b["x"], b["y"], b["w"], b["h"], fill=fill, stroke=stroke, sw=1.0 if nd["focal"] else 0.7, rx=3,
+                 dash=ks["dash"] if (ks and not nd["focal"]) else None)
+        if ks:
+            _draw_stripes(svg, b["x"], b["y"], b["h"], ks["band"], ks["stripes"])
+        cx0 = b["x"] + tx
+        cy0 = b["y"] + 3.0
+        kw = _measure(nd["lane"], s["chip"], True) + 5.0
+        svg.rect(cx0, cy0, kw, ch, fill=p["accent"] if nd["focal"] else p["rule"], rx=1.6)
+        svg.text(cx0 + kw / 2, cy0 + ch - 1.7, nd["lane"], s["chip"], "#FFFFFF" if nd["focal"] else p["ink"], bold=True, anchor="middle")
+        cur = cy0 + ch + 2.0
+        svg.text(cx0, cur + s["body"] * 0.85, nd["title"], s["body"], p["ink"], bold=True)
+        cur += s["body"] * 1.2
+        if has_sub:
+            if nd["sub"]:
+                svg.text(cx0, cur + s["label"] * 0.85, nd["sub"], s["label"], p["muted"])
+            cur += s["label"] * 1.3
+        if has_tool:
+            if nd["tool"]:
+                svg.text(cx0, cur + s["label"] * 0.85, nd["tool"], s["label"], p["soft"])
+            cur += s["label"] * 1.3
+        if has_chips:
+            for side in ("in", "out"):
+                code = nd["chips"][side]
+                if not code:
+                    continue
+                idx = [d["code"] for d in data["datas"]].index(code)
+                col = (p.get("viz", {}).get(DATA_CHIP_COLORS[idx]) or {}).get("line", p["muted"])
+                cwid = _measure(code, s["chip"], True) + 6.0
+                cxx = cx0 if side == "in" else b["x"] + b["w"] - 4.0 - cwid
+                svg.rect(cxx, b["y"] + b["h"] - ch - 3.0, cwid, ch, fill=col, rx=1.6)
+                svg.text(cxx + cwid / 2, b["y"] + b["h"] - 3.0 - 1.7, code, s["chip"], "#FFFFFF", bold=True, anchor="middle")
+    # legend: data codes, flow styles, kinds
+    end = ybot + 6.0
+    size = s["legend"]
+    row_h = size * 1.35 + 4.0
+    if data["datas"] and has_chips:
+        x, y = pad, end + size
+        svg.text(x, y, "DATA", s["chip"], p["soft"], bold=True)
+        x += _measure("DATA", s["chip"], True) + 6
+        for i, d in enumerate(data["datas"]):
+            col = (p.get("viz", {}).get(DATA_CHIP_COLORS[i]) or {}).get("line", p["muted"])
+            cwid = _measure(d["code"], s["chip"], True) + 6.0
+            item_w = cwid + 3 + _measure(d["name"], size) + 12
+            if x + item_w > width - pad and x > pad + 30:
+                x, y = pad, y + row_h
+            svg.rect(x, y - ch + 1.5, cwid, ch, fill=col, rx=1.6)
+            svg.text(x + cwid / 2, y - 0.4, d["code"], s["chip"], "#FFFFFF", bold=True, anchor="middle")
+            svg.text(x + cwid + 3, y, d["name"], size, p["muted"])
+            x += item_w
+        y += row_h
+        svg.text(pad, y, "왼쪽 칩 = 들어오는 데이터 · 오른쪽 칩 = 나가는 데이터", size, p["soft"])
+        end = y + 5.0
+    flows = [("normal", "순차 전달"), ("focal", "핵심 전달"), ("trigger", "실행 트리거")]
+    flows = [(k, t) for k, t in flows if k in used_styles]
+    if flows:
+        x, y = pad, end + size
+        svg.text(x, y, "FLOW", s["chip"], p["soft"], bold=True)
+        x += _measure("FLOW", s["chip"], True) + 6
+        for k, t in flows:
+            svg.arrow([(x, y - size * 0.3), (x + 16, y - size * 0.3)], p["accent"] if k == "focal" else p["muted"],
+                      1.0 if k == "focal" else 0.8, dashed=(k == "trigger"))
+            svg.text(x + 20, y, t, size, p["muted"])
+            x += 20 + _measure(t, size) + 14
+        end = y + 5.0
+    if kstyle:
+        end += 2.0 + _draw_kind_legend(svg, kstyle, end, width, pad, "diagram(process).kinds")
+    return _finish(svg, data.get("eyebrow"), end + 2.0)
+
+
 def build_svg_diagram(variant, body, width, palette, presentation=False):
     """Parse the fenced block body and return (svg_text, caption)."""
     sizes = {k: v * (SLIDE_SCALE if presentation else 1.0) for k, v in DOC_SIZES.items()}
@@ -578,4 +1134,9 @@ def build_svg_diagram(variant, body, width, palette, presentation=False):
     if variant == "schema":
         data = parse_schema(body)
         return build_schema(data, width, palette, sizes), data.get("caption", "")
+    if variant == "process":
+        if presentation:  # a lane x step grid is tall: slides use a smaller scale so 3 lanes plus headline and lead fit one slide
+            sizes = {k: v * PROCESS_SLIDE_SCALE for k, v in DOC_SIZES.items()}
+        data = parse_process(body)
+        return build_process(data, width, palette, sizes, presentation), data.get("caption", "")
     raise SvgDiagramError(f"unsupported svg diagram variant '{variant}'")

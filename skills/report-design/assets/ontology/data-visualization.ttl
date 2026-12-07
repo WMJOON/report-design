@@ -106,6 +106,14 @@ dv:Architecture a dv:StructuralDiagram ;
     dv:recommendedMaxItems 9 ;
     dv:whenToUse "Current-state system map: zones spanning grid columns, nodes at col,row, labeled orthogonal connectors (diagram-design architecture style), drawn as SVG at body-size text."@en .
 
+dv:Process a dv:StructuralDiagram ;
+    skos:prefLabel "Process (lanes x steps)"@en , "프로세스(레인×단계)"@ko ;
+    dv:fenceKeyword "process" ;
+    dv:renderEngine "native" ;
+    dv:maxAccents 2 ;
+    dv:recommendedMaxItems 12 ;
+    dv:whenToUse "Several responsible teams across sequential steps: who does what, which data goes in and out (IN/OUT chips) and which tool is used; lane x step grid with right-angle connectors (diagram-design process style). A4 up to 5 lanes x 6 steps, 16:9 up to 3 lanes x 8 steps. Prefer swimlane-style steps/pipeline when data and tools do not matter."@en .
+
 dv:Schema a dv:StructuralDiagram ;
     skos:prefLabel "Schema Map"@en , "스키마 도식"@ko ;
     dv:fenceKeyword "schema" ;

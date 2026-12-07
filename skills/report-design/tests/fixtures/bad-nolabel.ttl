@@ -1,0 +1,6 @@
+@prefix pc: <https://example.org/ontology/project-concept#> .
+@prefix rd: <https://example.org/ontology/report-design#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+# NEGATIVE: no prefLabel
+pc:Customer a skos:Concept ; rd:semanticColor rd:vizBlue .
