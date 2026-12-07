@@ -8,21 +8,22 @@ footer_right: 2099.12.31
 
 ## 1. 주문 처리 흐름 (레인 3개 · 단계 8개)
 
-고객 주문이 확인, 재고, 포장, 검수, 결제, 정산을 거쳐 수령까지 가는 흐름입니다. 가로 A4는 단계를 8개까지 그릴 수 있고, 검수 게이트는 한 곳뿐입니다.
+고객 주문이 확인, 재고, 포장, 검수, 결제, 정산을 거쳐 수령까지 가는 흐름입니다. 가로 A4는 단계를 8개까지 그릴 수 있고, 검수 게이트는 한 곳뿐입니다. 카드 안 칩은 기본적으로 레인 코드이고 `lanes:` 줄의 `@색`으로 레인마다 칠합니다. `kind-style: chip`이면 `~종류`가 붙은 노드는 같은 자리에 종류 칩(AUTO·MAN·GATE)이 대신 나와, 같은 서비스 레인 안에서도 처리 주체가 다르게 보이고, 레인 색과 종류 색은 서로 독립입니다.
 
 ```diagram process
 eyebrow: PROCESS · 가상 주문 처리
-lanes: CUS=고객 | SVC=서비스 | OPS=운영팀
+lanes: CUS=고객 @amber | SVC=서비스 @blue | OPS=운영팀 @#C8E6C9
 steps: 주문 | 확인 | 재고 | 포장 | 검수 | 결제 | 정산 | 수령
 data: ORD=주문 | STK=재고 | PKG=포장 | BIL=청구
-kinds: gate=검수 게이트 @blue
+kinds: auto=자동 처리 @teal :AUTO | man=담당자 처리 @rose :MAN | gate=검수 게이트 @violet :GATE
+kind-style: chip
 - CUS | 1 | 주문 요청 | 장바구니→주문 | 쇼핑몰 | out:ORD
-- SVC | 2 | 주문 확인 | 주문→승인 | 주문 API | in:ORD out:ORD
+- SVC | 2 | 주문 확인 | 주문→승인 | 주문 API | in:ORD out:ORD ~auto
 - SVC | 3 | 재고 확인 | 승인→예약 | 재고 시스템 | in:ORD out:STK *
-- OPS | 4 | 포장 | 예약→포장 | 포장대 | in:STK out:PKG
+- OPS | 4 | 포장 | 예약→포장 | 포장대 | in:STK out:PKG ~man
 - OPS | 5 | 출고 검수 | 포장→통과 | 검수대 | in:PKG out:PKG ~gate
-- SVC | 6 | 결제 처리 | 검수→청구 | 결제 모듈 | in:PKG out:BIL
-- SVC | 7 | 정산 | 청구→장부 | 회계 연동 | in:BIL out:BIL
+- SVC | 6 | 결제 처리 | 검수→청구 | 결제 모듈 | in:PKG out:BIL ~auto
+- SVC | 7 | 정산 | 청구→장부 | 회계 연동 | in:BIL out:BIL ~man
 - CUS | 8 | 수령 | 청구→완료 | 배송 앱 | in:BIL
 - CUS,1 > SVC,2
 - SVC,2 > SVC,3 | focal

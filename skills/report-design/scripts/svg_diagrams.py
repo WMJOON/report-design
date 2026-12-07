@@ -178,6 +178,9 @@ def _check_chip(text, path):
 
 
 KIND_STYLES = ("full", "chip", "band")
+# process, kind-style: chip -- a node with ~kind shows its kind chip INSTEAD of the lane chip (the lane stays visible in the
+# left lane header). Set to False to draw both: lane chip at the top-left, kind chip at the top-right of the card.
+CHIP_REPLACES_LANE = True
 
 
 def _parse_kinds(value, path):
@@ -943,6 +946,45 @@ def _kv_pairs(value, path, what, max_key=None):
     return out
 
 
+def _lane_entry(key, value, path):
+    """'대화창 @amber' / '연동 시스템 @#C8E6C9' / '고객 ~Customer' -> lane with an optional chip colour or concept."""
+    name, color, concept = value, None, None
+    mc = re.search(r"\s+@(\S+)$", name)
+    if mc:
+        color, name = _resolve_color(mc.group(1), path), name[:mc.start()].strip()
+    else:
+        mk = re.search(r"\s+~(\S+)$", name)
+        if mk:
+            concept, name = mk.group(1), name[:mk.start()].strip()
+    if not name:
+        raise SvgDiagramError(f"{path}: lane '{key}' needs a name before its colour")
+    return {"key": key.upper(), "name": name, "color": color, "concept": concept, "path": path}
+
+
+def _lane_colors(lanes, p):
+    """Lane chip colours as {face, line, band} dicts (None = default grey chip)."""
+    cs = p.get("concepts") or {"project": {}, "builtin": {}}
+    out = {}
+    for l in lanes:
+        color = l.get("color")
+        if l.get("concept"):
+            c = cs["project"].get(l["concept"]) or cs["builtin"].get(l["concept"])
+            if c is None:
+                raise SvgDiagramError(f"{l['path']}: lane '{l['key']}' uses concept '~{l['concept']}' that is not defined "
+                                      f"(concept file or built-in concept)")
+            color = c["color"]
+        if isinstance(color, str):
+            viz = p.get("viz", {})
+            if color not in viz:
+                raise SvgDiagramError(f"{l['path']}: theme has no visualization colour '{color}'")
+            color = viz[color]
+        if color and _contrast(color["line"], "#FFFFFF") < 4.5:
+            raise SvgDiagramError(f"{l['path']}: lane '{l['key']}' colour is too light for white chip letters "
+                                  f"({_contrast(color['line'], '#FFFFFF'):.1f}:1; need 4.5:1). Pick a darker colour")
+        out[l["key"]] = color
+    return out
+
+
 def _parse_endpoint(token, path):
     m = re.match(r"^\s*([A-Za-z0-9]{1,4})\s*,\s*(\d+)\s*$", token)
     if not m:
@@ -957,6 +999,18 @@ def parse_process(body):
         if not line or line.startswith("#"):
             continue
         path = f"diagram(process).line[{n + 1}]"
+        mks = re.match(r"^kind-style\s*:\s*(\S*)\s*$", line)
+        if mks:
+            if mks.group(1) not in KIND_STYLES:
+                raise SvgDiagramError(f"{path}: kind-style must be one of {', '.join(KIND_STYLES)} (got '{mks.group(1)}')")
+            data["kind_style"] = mks.group(1)
+            continue
+        mlt = re.match(r"^lane-tint\s*:\s*(\S*)\s*$", line)
+        if mlt:
+            if mlt.group(1) not in ("on", "off"):
+                raise SvgDiagramError(f"{path}: lane-tint must be on or off (got '{mlt.group(1)}')")
+            data["lane_tint"] = mlt.group(1)
+            continue
         m = re.match(r"^([a-z_]+)\s*:\s*(.*)$", line)
         if m and m.group(1) in {"eyebrow", "caption", "kinds", "lanes", "steps", "data"}:
             key, val = m.group(1), m.group(2).strip()
@@ -965,7 +1019,7 @@ def parse_process(body):
             elif key == "kinds":
                 data["kinds"] = _parse_kinds(val, path)
             elif key == "lanes":
-                data["lanes"] = [{"key": k.upper(), "name": v} for k, v in _kv_pairs(val, path, "lane")]
+                data["lanes"] = [_lane_entry(k, v, path) for k, v in _kv_pairs(val, path, "lane")]
             elif key == "data":
                 data["datas"] = [{"code": k.upper(), "name": v} for k, v in _kv_pairs(val, path, "data", 3)]
             else:
@@ -1082,8 +1136,13 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
     lanes, steps, nodes = data["lanes"], data["steps"], data["nodes"]
     nl, ns = len(lanes), len(steps)
     kinds, kextra = _resolve_kinds(data, p, "diagram(process).kinds")
-    kstyle = _kind_styles(kinds, p, kextra) if kinds else {}
-    tx = max(5.0, 4.0 + _stripes_width(max(st["stripes"] for st in kstyle.values()))) if kinds else 5.0
+    kmode = data.get("kind_style", "full")
+    kstyle = _kind_styles(kinds, p, kextra, kmode) if kinds else {}
+    chip_mode = kmode == "chip" and bool(kstyle)
+    sk = 1.9 if kmode == "band" else 1.0
+    # text starts right of the stripes/band (the wrap width below shrinks by the same amount)
+    tx = 5.0 if chip_mode or not kinds else max(5.0, 4.0 + _stripes_width(max(st["stripes"] for st in kstyle.values()), sk))
+    lane_col = _lane_colors(data["lanes"], p)
     # lane label column: lane name (bold) with its code under it
     name_w = max(_measure(l["name"], s["label"], True) for l in lanes)
     label_w = min(max(name_w + 10.0, 34.0 * (s["label"] / 6.2)), width * 0.2)
@@ -1098,11 +1157,16 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
     has_tool = any(nd["tool"] for nd in nodes)
     has_chips = any(nd["chips"]["in"] or nd["chips"]["out"] for nd in nodes)
     ch = s["chip"] + 3.4
+    # description and tool wrap to at most 2 lines inside the text width (stripes/band already subtracted)
+    wrapped = {}
+    for nd in nodes:
+        tw = (x0 + 0 * slot) and (slot - 8.0) - tx - 4.0
+        wrapped[id(nd)] = (_wrap(nd["sub"], s["label"], tw, 2, nd["path"] + ".sub") if nd["sub"] else [],
+                           _wrap(nd["tool"], s["label"], tw, 2, nd["path"] + ".tool") if nd["tool"] else [])
+    sub_n = max([len(w[0]) for w in wrapped.values()] + [1 if has_sub else 0])
+    tool_n = max([len(w[1]) for w in wrapped.values()] + [1 if has_tool else 0])
     node_h = 3.0 + ch + 2.0 + s["body"] * 1.2
-    if has_sub:
-        node_h += s["label"] * 1.3
-    if has_tool:
-        node_h += s["label"] * 1.3
+    node_h += sub_n * s["label"] * 1.3 + tool_n * s["label"] * 1.3
     if has_chips:
         node_h += ch + 2.0
     node_h += 3.0
@@ -1112,12 +1176,16 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
     # lane bands, dividers, label column
     for k, l in enumerate(lanes):
         ly = y0 + k * lane_h
-        if k % 2 == 0:
-            svg.rect(x0 - 2, ly, width - pad - x0 + 2, lane_h, fill=p["paper_2"])
-            svg.regions.append((x0 - 2, ly, width - pad - x0 + 2, lane_h, p["paper_2"]))
+        lcb = lane_col.get(l["key"]) if data.get("lane_tint") == "on" else None  # tint is an opt-in: lanes are structure, colour is style
+        if lcb or k % 2 == 0:
+            band_fill = _mix(lcb["face"], 0.6) if lcb else p["paper_2"]
+            svg.rect(x0 - 2, ly, width - pad - x0 + 2, lane_h, fill=band_fill)
+            svg.regions.append((x0 - 2, ly, width - pad - x0 + 2, lane_h, band_fill))
         cy = ly + lane_h / 2
         svg.text(pad + label_w / 2, cy - 0.5, l["name"], s["label"], p["muted"], bold=True, anchor="middle")
-        svg.text(pad + label_w / 2, cy + s["chip"] + 2.5, l["key"], s["chip"], p["soft"], anchor="middle")
+        lcc = lane_col.get(l["key"])
+        svg.text(pad + label_w / 2, cy + s["chip"] + 2.5, l["key"], s["chip"], lcc["line"] if lcc else p["soft"],
+                 anchor="middle", bold=bool(lcc))
     for k in range(nl + 1):
         svg.out.append(f'<line x1="{pad:.2f}" y1="{y0 + k * lane_h:.2f}" x2="{width - pad:.2f}" y2="{y0 + k * lane_h:.2f}" '
                        f'stroke="{p["rule"]}" stroke-width="0.5"/>')
@@ -1141,10 +1209,6 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
         boxes[(nd["lane"], nd["step"])] = {"x": bx, "y": by, "w": node_w, "h": node_h, "nd": nd}
         tw = node_w - tx - 4.0
         _check(nd["title"], s["body"], tw, nd["path"] + ".title", bold=True)
-        if nd["sub"]:
-            _check(nd["sub"], s["label"], tw, nd["path"] + ".sub")
-        if nd["tool"]:
-            _check(nd["tool"], s["label"], tw, nd["path"] + ".tool")
     # connectors first (z-order), then nodes over them
     used_styles = set()
     for a in data["arrows"]:
@@ -1164,28 +1228,42 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
     for nd in nodes:
         b = boxes[(nd["lane"], nd["step"])]
         ks = kstyle.get(nd["kind"]) if nd["kind"] else None
-        fill = p["accent_tint"] if nd["focal"] else (ks["fill"] if ks else "#FFFFFF")
+        fill = p["accent_tint"] if nd["focal"] else (ks["fill"] if ks else "#FFFFFF")  # chip/band styles keep the card white
         stroke = p["accent"] if nd["focal"] else (ks["line"] if ks else p["ink"])
         svg.rect(b["x"], b["y"], b["w"], b["h"], fill=fill, stroke=stroke, sw=1.0 if nd["focal"] else 0.7, rx=3,
                  dash=ks["dash"] if (ks and not nd["focal"]) else None)
-        if ks:
-            _draw_stripes(svg, b["x"], b["y"], b["h"], ks["band"], ks["stripes"])
+        if ks and kmode != "chip":
+            _draw_stripes(svg, b["x"], b["y"], b["h"], ks["band"], ks["stripes"], sk, 1.5 if sk > 1 else 3.5)
         cx0 = b["x"] + tx
         cy0 = b["y"] + 3.0
         kw = _measure(nd["lane"], s["chip"], True) + 5.0
-        svg.rect(cx0, cy0, kw, ch, fill=p["accent"] if nd["focal"] else p["rule"], rx=1.6)
-        svg.text(cx0 + kw / 2, cy0 + ch - 1.7, nd["lane"], s["chip"], "#FFFFFF" if nd["focal"] else p["ink"], bold=True, anchor="middle")
+        lc = lane_col.get(nd["lane"])
+        if ks and kmode == "chip" and CHIP_REPLACES_LANE:  # the kind chip takes the lane chip's place (top-left)
+            kcw = _measure(ks["chip"], s["chip"], True) + 5.0
+            svg.rect(cx0, cy0, kcw, ch, fill=ks["chip_fill"], rx=1.6)
+            svg.text(cx0 + kcw / 2, cy0 + ch - 1.7, ks["chip"], s["chip"], "#FFFFFF", bold=True, anchor="middle")
+        elif nd["focal"] or not lc:
+            svg.rect(cx0, cy0, kw, ch, fill=p["accent"] if nd["focal"] else p["rule"], rx=1.6)
+            svg.text(cx0 + kw / 2, cy0 + ch - 1.7, nd["lane"], s["chip"], "#FFFFFF" if nd["focal"] else p["ink"], bold=True, anchor="middle")
+        else:  # lane colour: solid chip in the lane's line colour with white letters (the card stays white)
+            svg.rect(cx0, cy0, kw, ch, fill=lc["line"], rx=1.6)
+            svg.text(cx0 + kw / 2, cy0 + ch - 1.7, nd["lane"], s["chip"], "#FFFFFF", bold=True, anchor="middle")
+        if ks and kmode == "chip" and not CHIP_REPLACES_LANE:  # both chips: kind chip at the top-right
+            kcw = _measure(ks["chip"], s["chip"], True) + 6.0
+            svg.rect(b["x"] + b["w"] - 4.0 - kcw, cy0, kcw, ch, fill=ks["chip_fill"], rx=1.6)
+            svg.text(b["x"] + b["w"] - 4.0 - kcw / 2, cy0 + ch - 1.7, ks["chip"], s["chip"], "#FFFFFF", bold=True, anchor="middle")
         cur = cy0 + ch + 2.0
         svg.text(cx0, cur + s["body"] * 0.85, nd["title"], s["body"], p["ink"], bold=True)
         cur += s["body"] * 1.2
+        sub_l, tool_l = wrapped[id(nd)]
         if has_sub:
-            if nd["sub"]:
-                svg.text(cx0, cur + s["label"] * 0.85, nd["sub"], s["label"], p["muted"])
-            cur += s["label"] * 1.3
+            for k, ln in enumerate(sub_l):
+                svg.text(cx0, cur + s["label"] * 0.85 + k * s["label"] * 1.3, ln, s["label"], p["muted"])
+            cur += sub_n * s["label"] * 1.3
         if has_tool:
-            if nd["tool"]:
-                svg.text(cx0, cur + s["label"] * 0.85, nd["tool"], s["label"], p["soft"])
-            cur += s["label"] * 1.3
+            for k, ln in enumerate(tool_l):
+                svg.text(cx0, cur + s["label"] * 0.85 + k * s["label"] * 1.3, ln, s["label"], p["soft"])
+            cur += tool_n * s["label"] * 1.3
         if has_chips:
             for side in ("in", "out"):
                 code = nd["chips"][side]
@@ -1230,8 +1308,17 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
             svg.text(x + 20, y, t, size, p["muted"])
             x += 20 + _measure(t, size) + 14
         end = y + 5.0
-    if kstyle:
+    if kstyle and chip_mode:  # chip style: lane identity lives in the left lane header; the legend lists only the kinds used
+        used = [n["kind"] for n in nodes if n.get("kind")]
+        kleg = {k: v for k, v in kstyle.items() if k in used}
+        if kleg:
+            svg.text(pad, end + size, "KINDS", s["chip"], p["soft"], bold=True)
+            end += 2.0 + _draw_kind_legend(svg, kleg, end, width, pad + _measure("KINDS", s["chip"], True) + 6, "diagram(process).kinds")
+    elif kstyle:
         end += 2.0 + _draw_kind_legend(svg, kstyle, end, width, pad, "diagram(process).kinds")
+    if chip_mode or any(lane_col.values()):
+        svg.text(pad, end + size + 2.0, "레인은 구조, 색은 별도 스타일입니다. 레인 칩 색과 종류 칩 색은 서로 맞출 필요가 없습니다.", size, p["soft"])
+        end += size + 6.0
     return _finish(svg, data.get("eyebrow"), end + 2.0)
 
 
