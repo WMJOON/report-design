@@ -235,4 +235,83 @@ for n, kw, allowed in ((11, {"orientation": "landscape"}, "3-10"), (7, {}, "3-6"
         check(f"{n} steps is refused ({allowed})", False)
     except sd.SvgDiagramError as e:
         check(f"{n} steps is refused ({allowed})", f"allows {allowed}" in str(e), str(e))
+
+# ---- v0.8.9: clearance >= 3pt around cards (1.5pt fallback) and no overlap between lines to different targets ----
+import math  # noqa: E402
+
+
+def min_clearance(cards, lines):
+    """Smallest distance from a connector to a card it does not touch (its own source/target touch it)."""
+    best = 1e9
+    for pl in lines:
+        for (x, y, w, h) in cards:
+            d = 1e9
+            for k in range(len(pl) - 1):
+                (ax, ay), (bx, by) = pl[k], pl[k + 1]
+                dx = max(x - max(ax, bx), 0, min(ax, bx) - (x + w))
+                dy = max(y - max(ay, by), 0, min(ay, by) - (y + h))
+                d = min(d, math.hypot(dx, dy))
+            if d >= 0.5:
+                best = min(best, d)
+    return best
+
+
+def overlaps(lines, arrows):
+    """Pairs of connectors to different targets (from different sources) that run on top of each other."""
+    out = []
+    for i in range(len(lines)):
+        for j in range(i + 1, len(lines)):
+            if arrows[i][1] == arrows[j][1] or arrows[i][0] == arrows[j][0]:
+                continue
+            tmp = []
+            sd._register_route(tmp, lines[i], i)
+            if sd.overlaps_other_route(lines[j], tmp, j):
+                out.append((i, j))
+    return out
+
+
+check("10-step exchange flow keeps >= 3pt between connectors and cards", min_clearance(c10, l10) >= 3.0, min_clearance(c10, l10))
+OVL = """lanes: A=레인A | B=레인B | C=레인C
+steps: 단1 | 단2 | 단3 | 단4 | 단5 | 단6 | 단7 | 단8 | 단9
+- A | 1 | 카드A1 | 설명 |
+- A | 4 | 카드A4 | 설명 |
+- A | 6 | 카드A6 | 설명 |
+- B | 3 | 카드B3 | 설명 |
+- B | 4 | 카드B4 | 설명 |
+- B | 7 | 카드B7 | 설명 |
+- B | 9 | 카드B9 | 설명 |
+- C | 2 | 카드C2 | 설명 |
+- C | 3 | 카드C3 | 설명 |
+- C | 4 | 카드C4 | 설명 |
+- C | 5 | 카드C5 | 설명 |
+- C | 6 | 카드C6 | 설명 |
+- C | 7 | 카드C7 | 설명 |
+- C | 8 | 카드C8 | 설명 |
+- B,3 > B,7
+- C,6 > A,6
+- B,4 > B,9
+- C,2 > C,8
+"""
+co, lo_ = geometry(sd.build_svg_diagram("process", OVL, 760, palx, orientation="landscape")[0], 4)
+arr_o = [(("B", 3), ("B", 7)), (("C", 6), ("A", 6)), (("B", 4), ("B", 9)), (("C", 2), ("C", 8))]
+check("lines to different targets never overlap (was: B,3>B,7 and B,4>B,9 shared a run in front of B,7)", overlaps(lo_, arr_o) == [], overlaps(lo_, arr_o))
+check("no connector crosses a card in the overlap case, clearance >= 3pt", crossings(co, lo_) == 0 and min_clearance(co, lo_) >= 3.0, (crossings(co, lo_), min_clearance(co, lo_)))
+# the target's own stub is registered as a horizontal run even when float noise makes it look slightly slanted
+_used = []
+sd._register_route(_used, [(10.0, 20.0000004), (20.0, 20.0)], "T")
+check("a nearly-horizontal run is registered as horizontal", _used and _used[0][0] == "h", _used)
+# fall back to the narrow clearance when the wide one leaves no route (dense input still renders)
+DENSE = "lanes: A=가 | B=나 | C=다\nsteps: 가 | 나 | 다 | 라 | 마 | 바 | 사 | 아 | 자 | 차\n" + "".join(f"- {l} | {c} | 카{l}{c} | 설 |\n" for l in "ABC" for c in range(1, 11)) + \
+        "- A,1 > C,10\n- B,1 > C,9\n- C,1 > A,10\n"
+try:
+    cd_, ld_ = geometry(sd.build_svg_diagram("process", DENSE, 760, palx, orientation="landscape")[0], 3)
+    check("dense input still routes (narrow-clearance fallback) without crossing a card", crossings(cd_, ld_) == 0, crossings(cd_, ld_))
+except sd.SvgDiagramError as e:
+    check("dense input reports a clear error when no route exists", "no free route" in str(e), str(e))
+# validation of the step order is unchanged: an arrow never goes back to an earlier step
+try:
+    sd.build_svg_diagram("process", LANES + BODY + "- B,3 > A,1\n", 520, palx)
+    check("arrow to an earlier step is still refused", False)
+except sd.SvgDiagramError as e:
+    check("arrow to an earlier step is still refused", "later step" in str(e), str(e))
 sys.exit(1 if fails else 0)

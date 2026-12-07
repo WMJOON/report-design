@@ -1246,7 +1246,8 @@ def _validate_process(data, presentation, orientation="portrait"):
 # route would touch another card does it take a corridor route: out of the source, along the free gaps between the
 # lanes (tracks next to the lane rules) and the free channels between the step columns, into the target card.
 STUB = 6.0  # straight run out of / into a card before the first turn (longer than the arrow head)
-HIT_PAD = 1.5  # clearance kept from other cards
+HIT_PAD = 1.5  # minimum clearance kept from other cards
+HIT_PAD_WIDE = 3.0  # preferred clearance (tried first; falls back to HIT_PAD when no route fits)
 
 
 def _seg_hits(a, b, rect, pad=0.0):
@@ -1254,7 +1255,7 @@ def _seg_hits(a, b, rect, pad=0.0):
     x, y, w, h = rect
     x1, y1, x2, y2 = x - pad, y - pad, x + w + pad, y + h + pad
     (ax, ay), (bx, by) = a, b
-    if abs(ay - by) < 1e-9:  # horizontal
+    if abs(ay - by) < 0.01:  # horizontal
         return y1 < ay < y2 and max(min(ax, bx), x1) < min(max(ax, bx), x2) - 1e-9
     return x1 < ax < x2 and max(min(ay, by), y1) < min(max(ay, by), y2) - 1e-9
 
@@ -1280,7 +1281,7 @@ def _simplify(pts):
     return res
 
 
-def _corridor_route(src, dst, others, xs, ys, used, dst_key, head):
+def _corridor_route(src, dst, others, xs, ys, used, dst_key, head, pad=HIT_PAD):
     """Cheapest orthogonal route from src to dst avoiding other cards (grid of channel/track coordinates).
     Segments of routes already drawn to a different target never overlap; crossing them costs extra; sharing a
     run with a route to the same target is free (a shared trunk). Returns the point list or None."""
@@ -1305,6 +1306,8 @@ def _corridor_route(src, dst, others, xs, ys, used, dst_key, head):
     goals = {}
     for n, pt, d, c in ports_d:
         q = stub(pt, d)
+        if overlaps_other_route([pt, q], used, dst_key):
+            continue
         goals[(xi[round(q[0], 3)], yi[round(q[1], 3)])] = (n, pt, q, c)
     dirs = ((1, 0), (-1, 0), (0, 1), (0, -1))
     heap, best, prev = [], {}, {}
@@ -1312,7 +1315,7 @@ def _corridor_route(src, dst, others, xs, ys, used, dst_key, head):
         q = stub(pt, d)
         st = (xi[round(q[0], 3)], yi[round(q[1], 3)], dirs.index(d))
         # a stub that already sits inside another card is not usable
-        if any(_seg_hits(pt, q, r, 0.0) for r in rects[:-2]):
+        if any(_seg_hits(pt, q, r, 0.0) for r in rects[:-2]) or overlaps_other_route([pt, q], used, dst_key):
             continue
         heapq.heappush(heap, (c + STUB, st))
         best[st] = c + STUB
@@ -1333,13 +1336,13 @@ def _corridor_route(src, dst, others, xs, ys, used, dst_key, head):
             if not (0 <= ni < len(xs) and 0 <= nj < len(ys)):
                 continue
             a, b = (xs[i], ys[j]), (xs[ni], ys[nj])
-            if any(_seg_hits(a, b, r, HIT_PAD) for r in rects):
+            if any(_seg_hits(a, b, r, pad) for r in rects):
                 continue
             length = abs(b[0] - a[0]) + abs(b[1] - a[1])
             extra = 0.0 if dj == di else 3.0
             blocked = False
             for (o, c0, lo, hi, key) in used:
-                horiz = abs(a[1] - b[1]) < 1e-9
+                horiz = abs(a[1] - b[1]) < 0.01
                 if horiz and o == "h" and abs(c0 - a[1]) < 0.05 and min(max(a[0], b[0]), hi) - max(min(a[0], b[0]), lo) > 0.01:
                     if key != dst_key:
                         blocked = True
@@ -1380,7 +1383,7 @@ def overlaps_other_route(pts, used, dst_key):
     """True when a straight run of pts lies on top of a run already drawn to a different target."""
     for k in range(len(pts) - 1):
         a, b = pts[k], pts[k + 1]
-        horiz = abs(a[1] - b[1]) < 1e-9
+        horiz = abs(a[1] - b[1]) < 0.01
         for (o, c0, lo, hi, key) in used:
             if key == dst_key:
                 continue
@@ -1394,7 +1397,7 @@ def overlaps_other_route(pts, used, dst_key):
 def _register_route(used, pts, dst_key):
     for k in range(len(pts) - 1):
         a, b = pts[k], pts[k + 1]
-        if abs(a[1] - b[1]) < 1e-9:
+        if abs(a[1] - b[1]) < 0.01:
             used.append(("h", a[1], min(a[0], b[0]), max(a[0], b[0]), dst_key))
         else:
             used.append(("v", a[0], min(a[1], b[1]), max(a[1], b[1]), dst_key))
@@ -1521,7 +1524,8 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
         if a["clash"]:
             sb, db = boxes[a["src"]], boxes[a["dst"]]
             others = [bx for k, bx in boxes.items() if k not in (a["src"], a["dst"])]
-            pts = _corridor_route(sb, db, others, chan_xs, track_ys, route_used, a["dst"], 4.7)
+            pts = (_corridor_route(sb, db, others, chan_xs, track_ys, route_used, a["dst"], 4.7, HIT_PAD_WIDE)
+                   or _corridor_route(sb, db, others, chan_xs, track_ys, route_used, a["dst"], 4.7, HIT_PAD))
             if pts is None:
                 raise SvgDiagramError(f"{a['path']}: no free route for this arrow between {a['src'][0]},{a['src'][1]} and "
                                       f"{a['dst'][0]},{a['dst'][1]}; move a node to another step or lane")
