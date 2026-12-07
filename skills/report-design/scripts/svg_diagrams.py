@@ -62,6 +62,8 @@ def _parse_common_kv(line, data, keys):
 
 MAX_KINDS = 6
 MAX_CHIP = 4
+GLYPH_MID = 0.395  # em above the baseline where Noto Sans KR caps/digits/Hangul bodies are centred (measured from the font)
+TITLE_DESC_GAP = 0.54  # em of the title size left clear between a title and the description under it (the architecture ratio)
 VIZ_NAMES = ("rose", "orange", "amber", "green", "teal", "blue", "violet", "magenta")  # theme visualization palette (face/line/band)
 MUTED_TEXT = "#4F5D75"
 
@@ -381,6 +383,11 @@ class _Svg:
         self.rect(x - tw / 2 - 3, line_y - 1.2, tw + 6, 2.4, fill=outer)
         self.text(x, line_y + size * 0.36, t, size, fill, bold=bold, anchor="middle")
 
+    def chip_text(self, cx, top, h, t, size, fill, bold=False):
+        """Text vertically centred in a box (top, h): Noto Sans KR caps/digits and Hangul bodies both centre about
+        0.37em above the baseline, so the baseline sits 0.37em below the box centre (equal space above and below)."""
+        self.text(cx, top + h / 2 + GLYPH_MID * size, t, size, fill, bold=bold, anchor="middle")
+
     def chip(self, x, y, t, color):
         size = self.s["chip"]
         tw = _measure(t, size)
@@ -694,7 +701,7 @@ def _draw_stripes(svg, x, y, h, color, n, k=1.0, inset=3.5):
         svg.rect(x + 2.4 + i * (STRIPE_W + STRIPE_GAP) * k, y + inset, STRIPE_W * k, h - 2 * inset, fill=color)
 
 
-def _draw_kind_legend(svg, styles, top, width, pad, path):
+def _draw_kind_legend(svg, styles, top, width, pad, path, centered=False):
     """Colour/border/stripe swatches + labels under the picture; wraps to new rows, returns the height used."""
     s, p = svg.s, svg.p
     size = s["legend"]
@@ -712,7 +719,10 @@ def _draw_kind_legend(svg, styles, top, width, pad, path):
             x, y, rows = pad, y + row_h, rows + 1
         if st["mode"] == "chip":
             svg.rect(x, y, sw_w, sw_h, fill=st["chip_fill"], rx=2)
-            svg.text(x + sw_w / 2, y + sw_h * 0.72, st["chip"], s["chip"], "#FFFFFF", bold=True, anchor="middle")
+            if centered:  # process: letters centred in the chip; architecture keeps its original baseline
+                svg.chip_text(x + sw_w / 2, y, sw_h, st["chip"], s["chip"], "#FFFFFF", bold=True)
+            else:
+                svg.text(x + sw_w / 2, y + sw_h * 0.72, st["chip"], s["chip"], "#FFFFFF", bold=True, anchor="middle")
         else:
             svg.rect(x, y, sw_w, sw_h, fill=st["fill"], stroke=st["line"], sw=0.7, rx=2, dash=st["dash"])
             sx = x + 1.6
@@ -1165,7 +1175,9 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
                            _wrap(nd["tool"], s["label"], tw, 2, nd["path"] + ".tool") if nd["tool"] else [])
     sub_n = max([len(w[0]) for w in wrapped.values()] + [1 if has_sub else 0])
     tool_n = max([len(w[1]) for w in wrapped.values()] + [1 if has_tool else 0])
-    node_h = 3.0 + ch + 2.0 + s["body"] * 1.2
+    # title -> description: the visible gap is TITLE_DESC_GAP (0.54em, as in architecture) of the title size
+    desc_extra = ((TITLE_DESC_GAP + 0.077) * s["body"] + 0.827 * s["label"]) - (0.35 * s["body"] + 0.85 * s["label"]) if (has_sub or has_tool) else 0.0
+    node_h = 3.0 + ch + 2.0 + s["body"] * 1.2 + desc_extra
     node_h += sub_n * s["label"] * 1.3 + tool_n * s["label"] * 1.3
     if has_chips:
         node_h += ch + 2.0
@@ -1241,20 +1253,20 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
         if ks and kmode == "chip" and CHIP_REPLACES_LANE:  # the kind chip takes the lane chip's place (top-left)
             kcw = _measure(ks["chip"], s["chip"], True) + 5.0
             svg.rect(cx0, cy0, kcw, ch, fill=ks["chip_fill"], rx=1.6)
-            svg.text(cx0 + kcw / 2, cy0 + ch - 1.7, ks["chip"], s["chip"], "#FFFFFF", bold=True, anchor="middle")
+            svg.chip_text(cx0 + kcw / 2, cy0, ch, ks["chip"], s["chip"], "#FFFFFF", bold=True)
         elif nd["focal"] or not lc:
             svg.rect(cx0, cy0, kw, ch, fill=p["accent"] if nd["focal"] else p["rule"], rx=1.6)
-            svg.text(cx0 + kw / 2, cy0 + ch - 1.7, nd["lane"], s["chip"], "#FFFFFF" if nd["focal"] else p["ink"], bold=True, anchor="middle")
+            svg.chip_text(cx0 + kw / 2, cy0, ch, nd["lane"], s["chip"], "#FFFFFF" if nd["focal"] else p["ink"], bold=True)
         else:  # lane colour: solid chip in the lane's line colour with white letters (the card stays white)
             svg.rect(cx0, cy0, kw, ch, fill=lc["line"], rx=1.6)
-            svg.text(cx0 + kw / 2, cy0 + ch - 1.7, nd["lane"], s["chip"], "#FFFFFF", bold=True, anchor="middle")
+            svg.chip_text(cx0 + kw / 2, cy0, ch, nd["lane"], s["chip"], "#FFFFFF", bold=True)
         if ks and kmode == "chip" and not CHIP_REPLACES_LANE:  # both chips: kind chip at the top-right
             kcw = _measure(ks["chip"], s["chip"], True) + 6.0
             svg.rect(b["x"] + b["w"] - 4.0 - kcw, cy0, kcw, ch, fill=ks["chip_fill"], rx=1.6)
-            svg.text(b["x"] + b["w"] - 4.0 - kcw / 2, cy0 + ch - 1.7, ks["chip"], s["chip"], "#FFFFFF", bold=True, anchor="middle")
+            svg.chip_text(b["x"] + b["w"] - 4.0 - kcw / 2, cy0, ch, ks["chip"], s["chip"], "#FFFFFF", bold=True)
         cur = cy0 + ch + 2.0
         svg.text(cx0, cur + s["body"] * 0.85, nd["title"], s["body"], p["ink"], bold=True)
-        cur += s["body"] * 1.2
+        cur += s["body"] * 1.2 + desc_extra
         sub_l, tool_l = wrapped[id(nd)]
         if has_sub:
             for k, ln in enumerate(sub_l):
@@ -1274,7 +1286,7 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
                 cwid = _measure(code, s["chip"], True) + 6.0
                 cxx = cx0 if side == "in" else b["x"] + b["w"] - 4.0 - cwid
                 svg.rect(cxx, b["y"] + b["h"] - ch - 3.0, cwid, ch, fill=col, rx=1.6)
-                svg.text(cxx + cwid / 2, b["y"] + b["h"] - 3.0 - 1.7, code, s["chip"], "#FFFFFF", bold=True, anchor="middle")
+                svg.chip_text(cxx + cwid / 2, b["y"] + b["h"] - ch - 3.0, ch, code, s["chip"], "#FFFFFF", bold=True)
     # legend: data codes, flow styles, kinds
     end = ybot + 6.0
     size = s["legend"]
@@ -1290,7 +1302,7 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
             if x + item_w > width - pad and x > pad + 30:
                 x, y = pad, y + row_h
             svg.rect(x, y - ch + 1.5, cwid, ch, fill=col, rx=1.6)
-            svg.text(x + cwid / 2, y - 0.4, d["code"], s["chip"], "#FFFFFF", bold=True, anchor="middle")
+            svg.chip_text(x + cwid / 2, y - ch + 1.5, ch, d["code"], s["chip"], "#FFFFFF", bold=True)
             svg.text(x + cwid + 3, y, d["name"], size, p["muted"])
             x += item_w
         y += row_h
@@ -1313,9 +1325,9 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
         kleg = {k: v for k, v in kstyle.items() if k in used}
         if kleg:
             svg.text(pad, end + size, "KINDS", s["chip"], p["soft"], bold=True)
-            end += 2.0 + _draw_kind_legend(svg, kleg, end, width, pad + _measure("KINDS", s["chip"], True) + 6, "diagram(process).kinds")
+            end += 2.0 + _draw_kind_legend(svg, kleg, end, width, pad + _measure("KINDS", s["chip"], True) + 6, "diagram(process).kinds", True)
     elif kstyle:
-        end += 2.0 + _draw_kind_legend(svg, kstyle, end, width, pad, "diagram(process).kinds")
+        end += 2.0 + _draw_kind_legend(svg, kstyle, end, width, pad, "diagram(process).kinds", True)
     if chip_mode or any(lane_col.values()):
         svg.text(pad, end + size + 2.0, "레인은 구조, 색은 별도 스타일입니다. 레인 칩 색과 종류 칩 색은 서로 맞출 필요가 없습니다.", size, p["soft"])
         end += size + 6.0
