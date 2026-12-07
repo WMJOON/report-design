@@ -314,4 +314,27 @@ try:
     check("arrow to an earlier step is still refused", False)
 except sd.SvgDiagramError as e:
     check("arrow to an earlier step is still refused", "later step" in str(e), str(e))
+# ---- v0.8.10: the 3pt clearance must not buy a long detour (v0.8.9: C,6>B,7 went 58pt -> 259pt) ----
+SHORT = """lanes: A=레인A | B=레인B | C=레인C
+steps: 단1 | 단2 | 단3 | 단4 | 단5 | 단6 | 단7 | 단8 | 단9
+- A | 6 | 카드A6 | 설명 |
+- A | 9 | 카드A9 | 설명 |
+- B | 1 | 카드B1 | 설명 |
+- B | 6 | 카드B6 | 설명 |
+- B | 7 | 카드B7 | 설명 |
+- C | 6 | 카드C6 | 설명 |
+- C | 7 | 카드C7 | 설명 |
+- C | 9 | 카드C9 | 설명 |
+- B,1 > B,7
+- A,6 > C,9
+- B,1 > C,7
+- B,6 > C,6
+- C,6 > B,7
+"""
+cs, ls_ = geometry(sd.build_svg_diagram("process", SHORT, 760, palx, orientation="landscape")[0], 5)
+plen = lambda pl: sum(abs(pl[k + 1][0] - pl[k][0]) + abs(pl[k + 1][1] - pl[k][1]) for k in range(len(pl) - 1))
+check("a short neighbour-column arrow stays short (C,6>B,7 <= 80pt, <= 3 bends)", plen(ls_[4]) <= 80 and len(ls_[4]) - 2 <= 3, (plen(ls_[4]), len(ls_[4]) - 2))
+check("a straight same-lane run stays a single segment (B,6>C,6 vertical)", len(ls_[3]) == 2, ls_[3])
+check("short-route case: no card crossing", crossings(cs, ls_) == 0, crossings(cs, ls_))
+check("wide route is taken only within the cost factor", 1.0 < sd.WIDE_COST_FACTOR <= 1.3, sd.WIDE_COST_FACTOR)
 sys.exit(1 if fails else 0)

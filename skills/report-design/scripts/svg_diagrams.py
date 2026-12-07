@@ -1247,7 +1247,8 @@ def _validate_process(data, presentation, orientation="portrait"):
 # lanes (tracks next to the lane rules) and the free channels between the step columns, into the target card.
 STUB = 6.0  # straight run out of / into a card before the first turn (longer than the arrow head)
 HIT_PAD = 1.5  # minimum clearance kept from other cards
-HIT_PAD_WIDE = 3.0  # preferred clearance (tried first; falls back to HIT_PAD when no route fits)
+HIT_PAD_WIDE = 3.0  # preferred clearance; used only when its route costs at most WIDE_COST_FACTOR x the HIT_PAD route
+WIDE_COST_FACTOR = 1.15  # the clearance may not buy a much longer / more bent route (cost = length + 3 per bend + crossings)
 
 
 def _seg_hits(a, b, rect, pad=0.0):
@@ -1281,10 +1282,10 @@ def _simplify(pts):
     return res
 
 
-def _corridor_route(src, dst, others, xs, ys, used, dst_key, head, pad=HIT_PAD):
+def _corridor_route(src, dst, others, xs, ys, used, dst_key, head, pad=HIT_PAD, want_cost=False):
     """Cheapest orthogonal route from src to dst avoiding other cards (grid of channel/track coordinates).
     Segments of routes already drawn to a different target never overlap; crossing them costs extra; sharing a
-    run with a route to the same target is free (a shared trunk). Returns the point list or None."""
+    run with a route to the same target is free (a shared trunk). Returns the point list (or (points, cost) with want_cost) or None."""
     import heapq
     ports_s = [("R", (src["x"] + src["w"], src["y"] + src["h"] / 2), (1, 0), 0.0),
                ("B", (src["x"] + src["w"] / 2, src["y"] + src["h"]), (0, 1), 5.0),
@@ -1375,7 +1376,7 @@ def _corridor_route(src, dst, others, xs, ys, used, dst_key, head, pad=HIT_PAD):
         pv = prev[cur]
         if pv[0] == "start":
             pts = [pv[2]] + chain[::-1] + [pt_end]
-            return _simplify(pts)
+            return (_simplify(pts), _total) if want_cost else _simplify(pts)
         cur = pv
 
 
@@ -1524,8 +1525,11 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
         if a["clash"]:
             sb, db = boxes[a["src"]], boxes[a["dst"]]
             others = [bx for k, bx in boxes.items() if k not in (a["src"], a["dst"])]
-            pts = (_corridor_route(sb, db, others, chan_xs, track_ys, route_used, a["dst"], 4.7, HIT_PAD_WIDE)
-                   or _corridor_route(sb, db, others, chan_xs, track_ys, route_used, a["dst"], 4.7, HIT_PAD))
+            narrow = _corridor_route(sb, db, others, chan_xs, track_ys, route_used, a["dst"], 4.7, HIT_PAD, True)
+            wide = _corridor_route(sb, db, others, chan_xs, track_ys, route_used, a["dst"], 4.7, HIT_PAD_WIDE, True)
+            # the 3pt clearance is only worth it when it does not make the route much longer or more bent
+            pick = wide if wide and (not narrow or wide[1] <= narrow[1] * WIDE_COST_FACTOR + 1e-9) else narrow
+            pts = pick[0] if pick else None
             if pts is None:
                 raise SvgDiagramError(f"{a['path']}: no free route for this arrow between {a['src'][0]},{a['src'][1]} and "
                                       f"{a['dst'][0]},{a['dst'][1]}; move a node to another step or lane")
