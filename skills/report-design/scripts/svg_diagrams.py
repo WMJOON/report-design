@@ -65,6 +65,7 @@ def _parse_common_kv(line, data, keys):
 MAX_KINDS = 6
 MAX_CHIP = 4
 GLYPH_MID = 0.395  # default chip text centre (em above the baseline, Noto Sans KR); real value comes from font_metrics
+CHIP_TITLE_GAP = 0.54  # em of the title size left clear between a card chip and the title top (same as the title->description gap)
 TITLE_DESC_GAP = 0.54  # em of the title size left clear between a title and the description under it (the architecture ratio)
 VIZ_NAMES = ("rose", "orange", "amber", "green", "teal", "blue", "violet", "magenta")  # theme visualization palette (face/line/band)
 MUTED_TEXT = "#4F5D75"
@@ -154,16 +155,21 @@ MAX_LABEL_LINES = 2
 _KIND_KEY = re.compile(r"^[A-Za-z0-9_\uAC00-\uD7A3-]+$")
 
 
-def _edge_label(label, path):
-    """A literal backslash-n in an edge label is a line break; at most 2 lines."""
+def _forced_lines(label, path, what="edge label", max_lines=MAX_LABEL_LINES):
+    """A literal backslash-n is a forced line break (shared by edge labels and process descriptions)."""
     text = label.replace("\\n", "\n")
     lines = [ln.strip() for ln in text.split("\n")]
-    if len(lines) > MAX_LABEL_LINES:
-        raise SvgDiagramError(f"{path}: edge label has {len(lines)} lines; at most {MAX_LABEL_LINES} "
+    if len(lines) > max_lines:
+        raise SvgDiagramError(f"{path}: {what} has {len(lines)} lines; at most {max_lines} "
                               f"(one \\n) are allowed")
     if any(not ln for ln in lines) and len(lines) > 1:
-        raise SvgDiagramError(f"{path}: edge label has an empty line around \\n")
-    return "\n".join(lines)
+        raise SvgDiagramError(f"{path}: {what} has an empty line around \\n")
+    return lines
+
+
+def _edge_label(label, path):
+    """A literal backslash-n in an edge label is a line break; at most 2 lines."""
+    return "\n".join(_forced_lines(label, path))
 
 
 def _label_lines(label):
@@ -574,6 +580,109 @@ def _wrap(text, size, limit, max_lines, path):
         cur = tok
     if cur.strip():
         lines.append(cur.rstrip())
+    if len(lines) > max_lines:
+        raise SvgDiagramError(f"{path}: text '{text}' needs more than {max_lines} lines in its box ({limit:.0f}pt); shorten it")
+    return lines
+
+
+NO_LINE_START = set("·,.;:!?)]}）］｝」』〉》%")  # never begin a line
+NO_LINE_END = set("([{（［｛「『〈《")  # never end a line
+
+
+def _cut_long_word(word, size, limit):
+    """Split one over-wide word into pieces that fit: prefer after '·' or ',', respect the line-start/end bans and
+    never leave a single character on the last piece."""
+    pieces = []
+    while _measure(word, size) > limit:
+        k = len(word)
+        while k > 1 and _measure(word[:k], size) > limit:
+            k -= 1
+        pref = max([i + 1 for i, c in enumerate(word[:k]) if c in "·,"] + [0])  # a natural break inside the piece
+        if pref >= max(2, k // 2) and pref < len(word):
+            k = pref
+        while k > 1 and (word[k - 1] in NO_LINE_END or word[k] in NO_LINE_START):
+            k -= 1
+        if len(word) - k == 1 and k > 2:  # avoid a one-character orphan tail
+            k -= 1
+        pieces.append(word[:k])
+        word = word[k:]
+    if word:
+        pieces.append(word)
+    return pieces
+
+
+def _balance_words(words, size, limit):
+    """Lines of whole words (space-separated) with the fewest lines and then the most even widths."""
+    n = len(words)
+    width = lambda i, j: _measure(" ".join(words[i:j]), size)  # noqa: E731
+    greedy, i = 0, 0
+    while i < n:
+        j = i + 1
+        while j < n and width(i, j + 1) <= limit:
+            j += 1
+        greedy, i = greedy + 1, j
+    if greedy == 1:
+        return [" ".join(words)]
+    INF = float("inf")
+    best = {(0, 0): (0.0, 0.0, None)}  # (lines used, words used) -> (max width, sum of squares, previous)
+    for used in range(1, greedy + 1):
+        for j in range(1, n + 1):
+            cand = None
+            for i in range(used - 1, j):
+                prev = best.get((used - 1, i))
+                if prev is None:
+                    continue
+                w = width(i, j)
+                if w > limit:
+                    continue
+                key = (max(prev[0], w), prev[1] + w * w)
+                if cand is None or key < cand[:2]:
+                    cand = (key[0], key[1], i)
+            if cand:
+                best[(used, j)] = cand
+    if (greedy, n) not in best:
+        return None
+    out, j = [], n
+    for used in range(greedy, 0, -1):
+        i = best[(used, j)][2]
+        out.append(" ".join(words[i:j]))
+        j = i
+    return out[::-1]
+
+
+def _wrap_words(text, size, limit, max_lines, path):
+    """Process description/tool text: a literal \\n forces a line break; each part is wrapped at spaces (whole words,
+    balanced line lengths); a word wider than the box is cut by characters. Over max_lines is an error."""
+    parts = _forced_lines(text, path, "text", max_lines)
+    lines = []
+    for part in parts:
+        words = part.split()
+        if not words:
+            continue
+        if _measure(" ".join(words), size) <= limit:
+            lines.append(" ".join(words))
+            continue
+        balanced = None if any(_measure(w, size) > limit for w in words) else _balance_words(words, size, limit)
+        if balanced is None:  # a long word: greedy with character cuts
+            cur = ""
+            for w in words:
+                if _measure(w, size) > limit:
+                    if cur:
+                        lines.append(cur)
+                        cur = ""
+                    pieces = _cut_long_word(w, size, limit)
+                    lines.extend(pieces[:-1])
+                    cur = pieces[-1]
+                elif cur and _measure(cur + " " + w, size) <= limit:
+                    cur += " " + w
+                else:
+                    if cur:
+                        lines.append(cur)
+                    cur = w
+            if cur:
+                lines.append(cur)
+        else:
+            lines.extend(balanced)
     if len(lines) > max_lines:
         raise SvgDiagramError(f"{path}: text '{text}' needs more than {max_lines} lines in its box ({limit:.0f}pt); shorten it")
     return lines
@@ -1175,17 +1284,25 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
     wrapped = {}
     for nd in nodes:
         tw = (x0 + 0 * slot) and (slot - 8.0) - tx - 4.0
-        wrapped[id(nd)] = (_wrap(nd["sub"], s["label"], tw, 2, nd["path"] + ".sub") if nd["sub"] else [],
-                           _wrap(nd["tool"], s["label"], tw, 2, nd["path"] + ".tool") if nd["tool"] else [])
-    sub_n = max([len(w[0]) for w in wrapped.values()] + [1 if has_sub else 0])
-    tool_n = max([len(w[1]) for w in wrapped.values()] + [1 if has_tool else 0])
+        wrapped[id(nd)] = (_wrap_words(nd["sub"], s["label"], tw, 2, nd["path"] + ".sub") if nd["sub"] else [],
+                           _wrap_words(nd["tool"], s["label"], tw, 2, nd["path"] + ".tool") if nd["tool"] else [])
     # title -> description: the visible gap is TITLE_DESC_GAP (0.54em, as in architecture) of the title size
     desc_extra = ((TITLE_DESC_GAP + 0.077) * s["body"] + 0.827 * s["label"]) - (0.35 * s["body"] + 0.85 * s["label"]) if (has_sub or has_tool) else 0.0
-    node_h = 3.0 + ch + 2.0 + s["body"] * 1.2 + desc_extra
-    node_h += sub_n * s["label"] * 1.3 + tool_n * s["label"] * 1.3
-    if has_chips:
-        node_h += ch + 2.0
-    node_h += 3.0
+    # chip bottom -> title top: visible gap CHIP_TITLE_GAP of the title size (Hangul top = 0.827em, baseline at 0.85)
+    chip_title = CHIP_TITLE_GAP * s["body"] - (0.85 - 0.827) * s["body"]
+
+    def card_h(nd):
+        """Each card is as tall as its own content (chip, title, its description/tool lines, its data-chip row)."""
+        sub_l, tool_l = wrapped[id(nd)]
+        h = 3.0 + ch + chip_title + s["body"] * 1.2
+        if sub_l or tool_l:
+            h += desc_extra + (len(sub_l) + len(tool_l)) * s["label"] * 1.3
+        if nd["chips"]["in"] or nd["chips"]["out"]:
+            h += ch + 2.0
+        return h + 3.0
+
+    node_hs = {id(nd): card_h(nd) for nd in nodes}
+    node_h = max(node_hs.values())  # the lane is as tall as its tallest card; shorter cards are centred in it
     lane_h = node_h + 10.0
     y0 = top + head_h
     ybot = y0 + nl * lane_h
@@ -1221,8 +1338,9 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
     boxes = {}
     for nd in nodes:
         bx = x0 + nd["col"] * slot + 4.0
-        by = y0 + nd["row"] * lane_h + (lane_h - node_h) / 2
-        boxes[(nd["lane"], nd["step"])] = {"x": bx, "y": by, "w": node_w, "h": node_h, "nd": nd}
+        nh = node_hs[id(nd)]
+        by = y0 + nd["row"] * lane_h + (lane_h - nh) / 2  # centred: the connector attach points (card middle) stay on the lane centre
+        boxes[(nd["lane"], nd["step"])] = {"x": bx, "y": by, "w": node_w, "h": nh, "nd": nd}
         tw = node_w - tx - 4.0
         _check(nd["title"], s["body"], tw, nd["path"] + ".title", bold=True)
     # connectors first (z-order), then nodes over them
@@ -1268,19 +1386,17 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
             kcw = _measure(ks["chip"], s["chip"], True) + 6.0
             svg.rect(b["x"] + b["w"] - 4.0 - kcw, cy0, kcw, ch, fill=ks["chip_fill"], rx=1.6)
             svg.chip_text(b["x"] + b["w"] - 4.0 - kcw / 2, cy0, ch, ks["chip"], s["chip"], "#FFFFFF", bold=True)
-        cur = cy0 + ch + 2.0
+        cur = cy0 + ch + chip_title
         svg.text(cx0, cur + s["body"] * 0.85, nd["title"], s["body"], p["ink"], bold=True)
-        cur += s["body"] * 1.2 + desc_extra
+        cur += s["body"] * 1.2 + (desc_extra if (nd["sub"] or nd["tool"]) else 0.0)
         sub_l, tool_l = wrapped[id(nd)]
-        if has_sub:
-            for k, ln in enumerate(sub_l):
-                svg.text(cx0, cur + s["label"] * 0.85 + k * s["label"] * 1.3, ln, s["label"], p["muted"])
-            cur += sub_n * s["label"] * 1.3
-        if has_tool:
-            for k, ln in enumerate(tool_l):
-                svg.text(cx0, cur + s["label"] * 0.85 + k * s["label"] * 1.3, ln, s["label"], p["soft"])
-            cur += tool_n * s["label"] * 1.3
-        if has_chips:
+        for k, ln in enumerate(sub_l):
+            svg.text(cx0, cur + s["label"] * 0.85 + k * s["label"] * 1.3, ln, s["label"], p["muted"])
+        cur += len(sub_l) * s["label"] * 1.3
+        for k, ln in enumerate(tool_l):
+            svg.text(cx0, cur + s["label"] * 0.85 + k * s["label"] * 1.3, ln, s["label"], p["soft"])
+        cur += len(tool_l) * s["label"] * 1.3
+        if nd["chips"]["in"] or nd["chips"]["out"]:
             for side in ("in", "out"):
                 code = nd["chips"][side]
                 if not code:

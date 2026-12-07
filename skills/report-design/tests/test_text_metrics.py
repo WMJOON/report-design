@@ -83,6 +83,21 @@ else:
         check("glyph_boxes on a missing file raises FontMetricsError", True)
     check("an unregistered font name uses the default", fm.registered_font_mid("DS-NoSuchFace", "CUS") == fm.DEFAULT_MID)
 
+
+# chip -> title gap and content-proportional card height (analytic, from the generated SVG)
+import re
+from ttl_loader import load_design_system
+_tk, _ = load_design_system("document", "editorial")
+_pal = dict(_tk["diagram_palette"], viz=_tk["viz_palette"], concepts=None)
+_src = ("lanes: A=고객 | B=운영\nsteps: 가 | 나 | 다\n- A | 1 | 접수 | 한 줄 |\n"
+        "- B | 2 | 확인 | 한 줄\\n둘째 줄 | 도구\n- A,1 > B,2\n")
+_svg = sd.build_svg_diagram("process", _src, 520, _pal)[0]
+_t = re.search(r'<rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="([\d.]+)" rx="1.6".*?<text x="[\d.]+" y="([\d.]+)" font-size="6.80"', _svg, re.S)
+_gap = float(_t.group(3)) - 0.827 * 6.8 - (float(_t.group(1)) + float(_t.group(2)))
+check("chip bottom -> Hangul title top is 0.54em of the title size (was ~0.28em)", abs(_gap / 6.8 - 0.54) <= 0.02, _gap / 6.8)
+_h = sorted(float(v) for v in re.findall(r'height="([\d.]+)" rx="3"', _svg))
+check("a one-line card is shorter than a three-line card (height follows content)", _h[0] < _h[-1] - 8, _h)
+
 # pixel check on a rendered synthetic process (300 dpi)
 try:
     import numpy as np  # noqa: F401

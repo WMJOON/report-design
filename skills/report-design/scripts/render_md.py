@@ -1558,6 +1558,8 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
 
         if kind == "pagebreak":
             # 이미 새 페이지 맨 위라면 넘기지 않는다(꽉 찬 페이지 뒤의 빈 페이지 방지).
+            while story and isinstance(story[-1], Spacer):  # a spacer that spills onto the next page would leave it blank
+                story.pop()
             story.append(PageBreakIfNotEmpty())
             slide_index += 1
             continue
