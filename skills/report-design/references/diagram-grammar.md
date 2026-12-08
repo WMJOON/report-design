@@ -390,6 +390,30 @@ kinds: gate=검수 단계 @blue
 - Limits (checked before rendering): A4 2–5 lanes and 3–6 steps (at 6 steps a title fits about 7 characters); A4 landscape (`--layout landscape`) 2–4 lanes and 3–10 steps (a card is about 57pt wide at 10 steps vs 62pt at the portrait 6-step limit, so titles up to about 7 characters still fit; 11 would drop below that); 16:9 2–3 lanes and 3–8 steps. Three lanes plus headline, lead and legend fill a slide; the text size on slides equals the A4 size so a wide grid stays readable. On slides a caption line costs about 34pt of diagram height.
 - Tests: `tests/test_process.py`. Example: `examples/sample-process.md`.
 
+### 19. `matrix` (item rows × state columns, value chips per cell)
+
+A table-like grid: rows are items (a request type, a feature), columns are states (an order status, a phase), and each cell holds 0–3 short value chips coloured by value. Use it when the content is "which response applies to which item in which state" — a `process` with one lane per item runs out of lanes and column width.
+
+```diagram matrix
+eyebrow: 요청 유형별 상태 대응(가상)
+caption: 칩 색은 대응 종류. 빈 칸은 해당 없음
+cols: 입금 확인 | 포장 | 출고
+values: OK=바로 처리 @green | CHK=조건 확인 후 처리 @amber | AGT=담당자 연결 @violet | TBD=[정책 검토 중]
+row: R1 | 주문 취소 | shop.purchase.void_ask
+row: R2 | 배송지 변경 | shop.shipto.addr_update
+- R1 | 1 | OK | A-2-1
+- R1 | 2 | CHK, AGT | A-2-1
+- R2 | 3 | AGT, TBD | A-3-2
+```
+
+- Rows: `row: 코드 | 이름 | 식별자` (one per line; the identifier is optional) or the short form `rows: 코드=이름 | 코드=이름`. The header shows the name in bold and the dotted identifier (letters, digits, `.`, `_`, `-`) under it in small grey type. The header column is as wide as the longest name/identifier, at most 30% of the width. A name wraps at spaces (≤2 lines); an identifier breaks **only after a `.`** (≤2 lines) so a copied identifier never loses a character, and a single part wider than the header stops the render.
+- Columns: `cols: 이름 | 이름 | …` (numbered 1… in the header, label ≤2 lines). Cells refer to a column by its number.
+- Values: `values: 코드=라벨 @색 | …` (code 1–4 letters/digits, ≤6 values). `@name` (palette) or `@#hex` as in `kinds:`; a hex fill must keep 4.5:1 with the description text, and every chip label (drawn in the value's line colour on its face) must keep 4.5:1 on its fill. No colour = neutral grey chip.
+- Cells: `- 행코드 | 열번호 | 값코드, 값코드 | 참조` — 1–3 value codes, the reference (`3-1-2`, small grey text at the chip line's right end, or on its own line when there is no room) is optional. Leave an empty cell out: nothing is drawn. Errors (unknown row/value, column out of range, a cell given twice, a value repeated in a cell, more than 3 chips) stop the render with the line path.
+- Chips flow left to right and wrap inside the cell; a label wider than the cell wraps at spaces to 2 lines, a third line stops the render. The legend lists the values actually used, each with the number of cells that use it, plus a note when references are shown.
+- Limits: A4 2–16 rows × 2–4 columns; A4 landscape 2–12 × 2–6; 16:9 2–8 × 2–5. A value label of about 15 Korean characters (`처리 경로 변경: 다른 메뉴 안내`) fits one line at 6 landscape columns (about 97pt each). A matrix taller than what prints at full size (A4 640pt, landscape 420pt, 16:9 280pt) stops the render instead of being shrunk; measured: 12 × 6 landscape with one long chip per cell is about 355pt, with three chips per cell about 404pt (short row names). A heading and its one paragraph stay on the figure's page only while the whole group is ≤88% of a page (`GLUE_FILL_LIMIT`): on A4 landscape keep the matrix under about 350pt (the 12 × 5 example is 329pt), otherwise it prints at full size but the heading and paragraph stay on the page before.
+- Tests: `tests/test_matrix.py`. Example: `examples/sample-landscape-matrix.md` (12 rows × 5 columns, one landscape page with its heading).
+
 ## 16:9 Slide Mode (`--layout slide`)
 
 When rendering with `--layout slide` (`assets/layout/slide.ttl`, `13.333" × 7.5"`), `DiagramFlowable` automatically scales typography and padding (`1.35×`) for conference-room projection, and every slide must carry one top `#` or `##` headline (`20.5pt Bold`):

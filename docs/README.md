@@ -171,3 +171,13 @@
 | Page 3 · Timeline + Gantt |
 | :---: |
 | ![Landscape Diagrams Page 3](samples/sample-landscape-diagrams-a4-3.png) |
+
+---
+
+## 12. 가로 A4 행렬 (`matrix`, `--layout landscape`, [PDF 다운로드](samples/sample-landscape-matrix-a4.pdf))
+
+- 행은 항목(이름 + 점 구분 식별자), 열은 상태, 칸은 값 칩입니다. 칩 색은 `values:`에서 값마다 정하고, 범례에는 쓴 값만 칸 수와 함께 나옵니다. 원본: `skills/report-design/examples/sample-landscape-matrix.md`(가상 데이터)
+
+| Matrix (12행 × 5열) |
+| :---: |
+| ![Landscape Matrix](samples/sample-landscape-matrix-a4-1.png) |

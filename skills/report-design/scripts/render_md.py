@@ -1763,7 +1763,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             finally:
                 svg_path.unlink(missing_ok=True)
             max_h = (frame_height * 0.78) if presentation else (frame_height * 0.9)
-            if presentation and caption and blk["variant"] == "process":
+            if presentation and caption and blk["variant"] in ("process", "matrix"):
                 max_h -= 34.0  # a lane x step grid is tall: leave room for the caption line under it
             # svglib reads unitless SVG sizes as px (x0.75); scale back so 1 SVG unit = 1pt at the text width.
             scale = min(content_width / drawing.width, max_h / drawing.height)

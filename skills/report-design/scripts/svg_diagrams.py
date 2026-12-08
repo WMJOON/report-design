@@ -13,7 +13,7 @@ import re
 import font_metrics
 from xml.sax.saxutils import escape
 
-SVG_DIAGRAM_VARIANTS = {"architecture", "schema", "process"}
+SVG_DIAGRAM_VARIANTS = {"architecture", "schema", "process", "matrix"}
 
 # Point sizes for A4 documents; slides multiply by SLIDE_SCALE.
 DOC_SIZES = {"title": 8.4, "body": 6.8, "label": 6.2, "group": 6.8, "eyebrow": 6.2,
@@ -1650,6 +1650,340 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
     return _finish(svg, data.get("eyebrow"), end + 2.0)
 
 
+# --------------------------------------------------------------------------------------
+# matrix: item rows x state columns, each cell holds 0-3 short value chips (coloured by value)
+# --------------------------------------------------------------------------------------
+MATRIX_LIMITS = {  # (min, max) rows / cols per layout and the tallest drawing that still prints at 1:1
+    # max_h: render_md shrinks a figure taller than ~0.9 of the frame (0.78 on slides); past this height the text
+    # would get smaller than the body typography, so the render stops instead
+    "document": {"rows": (2, 16), "cols": (2, 4), "max_h": 640.0},
+    "landscape": {"rows": (2, 12), "cols": (2, 6), "max_h": 420.0},
+    "presentation": {"rows": (2, 8), "cols": (2, 5), "max_h": 280.0},  # 0.78 frame minus a caption line
+}
+MATRIX_MAX_CHIPS = 3  # chips in one cell
+MATRIX_MAX_VALUES = MAX_KINDS  # same distinguishability limit as kinds
+_MX_ID = re.compile(r"^[A-Za-z0-9_.\-]+$")
+
+
+def _wrap_dotted(ident, size, limit, max_lines, path):
+    """A dotted identifier (shop.purchase.void_ask) breaks only after '.', so a copied id never loses a character."""
+    segs = re.findall(r"[^.]+\.?|\.", ident)
+    lines, cur = [], ""
+    for sg in segs:
+        if _measure(sg, size) > limit:
+            raise SvgDiagramError(f"{path}: identifier part '{sg.rstrip('.')}' of '{ident}' is wider than the row header "
+                                  f"({limit:.0f}pt); shorten it")
+        if cur and _measure(cur + sg, size) > limit:
+            lines.append(cur)
+            cur = ""
+        cur += sg
+    if cur:
+        lines.append(cur)
+    if len(lines) > max_lines:
+        raise SvgDiagramError(f"{path}: identifier '{ident}' needs more than {max_lines} lines in the row header; shorten it")
+    return lines
+
+
+def _matrix_value(part, path):
+    """'OK=정상 처리 @green' -> (code, label, colour spec or None)."""
+    if "=" not in part:
+        raise SvgDiagramError(f"{path}: values entry '{part}' must be '코드=라벨 @색'")
+    key, label = [x.strip() for x in part.split("=", 1)]
+    color = None
+    mc = re.search(r"\s+@(\S+)$", label)
+    if mc:
+        color, label = _resolve_color(mc.group(1), path), label[:mc.start()].strip()
+    if not _PROC_KEY.match(key):
+        raise SvgDiagramError(f"{path}: value code '{key}' must be 1-4 letters/digits")
+    if not label:
+        raise SvgDiagramError(f"{path}: value '{key}' needs a label ('{key}=라벨')")
+    return key.upper(), label, color
+
+
+def parse_matrix(body):
+    data = {"variant": "matrix", "rows": [], "cols": [], "values": [], "cells": []}
+    for n, raw in enumerate(body.splitlines()):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        path = f"diagram(matrix).line[{n + 1}]"
+        m = re.match(r"^([a-z_]+)\s*:\s*(.*)$", line)
+        if m and m.group(1) in {"eyebrow", "caption", "rows", "row", "cols", "values"}:
+            key, val = m.group(1), m.group(2).strip()
+            if key in ("eyebrow", "caption"):
+                data[key] = val
+            elif key == "rows":  # short form: rows: A=이름 | B=이름
+                for k, v in _kv_pairs(val, path, "row"):
+                    data["rows"].append({"code": k.upper(), "name": v, "ident": "", "path": path})
+            elif key == "row":  # long form, one row per line: row: 코드 | 이름 | dotted.identifier
+                parts = [x.strip() for x in val.split("|")]
+                if not 2 <= len(parts) <= 3 or not parts[0] or not parts[1]:
+                    raise SvgDiagramError(f"{path}: row needs '코드 | 이름 | 식별자' (식별자는 생략 가능)")
+                if not _PROC_KEY.match(parts[0]):
+                    raise SvgDiagramError(f"{path}: row code '{parts[0]}' must be 1-4 letters/digits")
+                ident = parts[2] if len(parts) > 2 else ""
+                if ident and not _MX_ID.match(ident):
+                    raise SvgDiagramError(f"{path}: identifier '{ident}' may use letters, digits, '.', '_' and '-' only")
+                data["rows"].append({"code": parts[0].upper(), "name": parts[1], "ident": ident, "path": path})
+            elif key == "cols":
+                cols = [x.strip() for x in val.split("|") if x.strip()]
+                if not cols:
+                    raise SvgDiagramError(f"{path}: cols needs at least one name")
+                data["cols"] = [{"label": c, "path": path} for c in cols]
+            else:
+                for part in val.split("|"):
+                    if part.strip():
+                        code, label, color = _matrix_value(part.strip(), path)
+                        if any(v["code"] == code for v in data["values"]):
+                            raise SvgDiagramError(f"{path}: value code '{code}' is declared twice")
+                        data["values"].append({"code": code, "label": label, "color": color, "path": path})
+            continue
+        if not line.startswith("- "):
+            raise SvgDiagramError(f"{path}: expected '- 행코드 | 열번호 | 값코드, 값코드 | 참조' or one of "
+                                  f"rows:/row:/cols:/values:/eyebrow:/caption:; got '{line}'")
+        parts = [x.strip() for x in line[2:].split("|")]
+        if not 3 <= len(parts) <= 4:
+            raise SvgDiagramError(f"{path}: cell needs '행코드 | 열번호 | 값코드, 값코드 | 참조' (참조는 생략 가능)")
+        if not re.match(r"^\d+$", parts[1]):
+            raise SvgDiagramError(f"{path}: column must be a number (1 = first column); got '{parts[1]}'")
+        vals = [v.strip().upper() for v in parts[2].split(",") if v.strip()]
+        data["cells"].append({"row": parts[0].upper(), "col": int(parts[1]), "vals": vals,
+                              "ref": parts[3] if len(parts) > 3 else "", "path": path})
+    return data
+
+
+def _validate_matrix(data, presentation, orientation="portrait"):
+    key = "presentation" if presentation else ("landscape" if orientation == "landscape" else "document")
+    lim = MATRIX_LIMITS[key]
+    mode = {"presentation": "16:9", "landscape": "A4 landscape", "document": "A4"}[key]
+    base = "diagram(matrix)"
+    if not data["rows"]:
+        raise SvgDiagramError(f"{base}: 'rows: 코드=이름 | ...' or 'row: 코드 | 이름 | 식별자' lines are required")
+    if not data["cols"]:
+        raise SvgDiagramError(f"{base}: 'cols: 이름 | 이름 | ...' is required")
+    if not data["values"]:
+        raise SvgDiagramError(f"{base}: 'values: 코드=라벨 @색 | ...' is required")
+    lo, hi = lim["rows"]
+    if not lo <= len(data["rows"]) <= hi:
+        raise SvgDiagramError(f"{base}.rows: {len(data['rows'])} rows; {mode} allows {lo}-{hi}")
+    lo, hi = lim["cols"]
+    if not lo <= len(data["cols"]) <= hi:
+        raise SvgDiagramError(f"{base}.cols: {len(data['cols'])} columns; {mode} allows {lo}-{hi}")
+    if len(data["values"]) > MATRIX_MAX_VALUES:
+        raise SvgDiagramError(f"{base}.values: {len(data['values'])} values; at most {MATRIX_MAX_VALUES} "
+                              f"(colours stop being distinguishable)")
+    rows = {}
+    for r in data["rows"]:
+        if r["code"] in rows:
+            raise SvgDiagramError(f"{r['path']}: row code '{r['code']}' is declared twice")
+        rows[r["code"]] = r
+    codes = {v["code"] for v in data["values"]}
+    seen = set()
+    for c in data["cells"]:
+        if c["row"] not in rows:
+            raise SvgDiagramError(f"{c['path']}: unknown row '{c['row']}' (rows: {', '.join(rows)})")
+        if not 1 <= c["col"] <= len(data["cols"]):
+            raise SvgDiagramError(f"{c['path']}: column {c['col']} is outside 1-{len(data['cols'])}")
+        if (c["row"], c["col"]) in seen:
+            raise SvgDiagramError(f"{c['path']}: cell {c['row']},{c['col']} is given twice; list all its values on one line")
+        seen.add((c["row"], c["col"]))
+        if not c["vals"]:
+            raise SvgDiagramError(f"{c['path']}: a cell line needs at least one value code (leave an empty cell out)")
+        if len(c["vals"]) > MATRIX_MAX_CHIPS:
+            raise SvgDiagramError(f"{c['path']}: {len(c['vals'])} values in one cell; at most {MATRIX_MAX_CHIPS}")
+        if len(set(c["vals"])) != len(c["vals"]):
+            raise SvgDiagramError(f"{c['path']}: a value is repeated in one cell")
+        for v in c["vals"]:
+            if v not in codes:
+                raise SvgDiagramError(f"{c['path']}: value code '{v}' is not declared (add 'values: {v}=라벨 | ...')")
+
+
+def _matrix_colors(values, p):
+    """{code: (face, line)}: chip filled with the light face, label and border in the line colour (>= 4.5:1)."""
+    out = []
+    for i, v in enumerate(values):
+        col = v["color"]
+        if isinstance(col, str):
+            viz = p.get("viz", {})
+            if col not in viz:
+                raise SvgDiagramError(f"{v['path']}: theme has no visualization colour '{col}'")
+            col = viz[col]
+        if col:
+            face, line = col["face"], col["line"]
+        else:  # no colour: a neutral chip
+            face, line = p["paper_2"], p["ink"]
+        ratio = _contrast(line, face)
+        if ratio < 4.5:
+            raise SvgDiagramError(f"{v['path']}: value '{v['code']}' label colour has {ratio:.1f}:1 on its fill; need 4.5:1. "
+                                  f"Use a lighter fill or a palette name")
+        out.append((v["code"], face, line))
+    return {c: (f, l) for c, f, l in out}
+
+
+def build_matrix(data, width, palette, sizes, presentation=False, orientation="portrait"):
+    _validate_matrix(data, presentation, orientation)
+    key = "presentation" if presentation else ("landscape" if orientation == "landscape" else "document")
+    svg = _Svg(width, palette, sizes)
+    p, s = palette, sizes
+    pad = 10.0
+    top = _panel(svg, data.get("eyebrow"))
+    rows, cols, vals = data["rows"], data["cols"], data["values"]
+    nr, nc = len(rows), len(cols)
+    colors = _matrix_colors(vals, p)
+    label_of = {v["code"]: v["label"] for v in vals}
+    fs_name, fs_id, fs_chip, fs_ref = s["label"], s["chip"] * 1.05, s["label"] * 0.95, s["chip"]
+    lh_name, lh_id = fs_name * 1.2, fs_id * 1.2
+    # row header: as wide as the longest name / identifier, capped at 30% of the width
+    want = max([_measure(r["name"], fs_name, True) for r in rows] + [_measure(r["ident"], fs_id) for r in rows if r["ident"]])
+    head_w = min(max(want + 12.0, 60.0 * (s["label"] / 6.2)), width * 0.3)
+    hx = pad + 4.0
+    hlim = head_w - 8.0
+    heads = {}
+    for r in rows:
+        nm = _wrap_words(r["name"], fs_name, hlim, 2, r["path"] + ".name")
+        ids = _wrap_dotted(r["ident"], fs_id, hlim, 2, r["path"] + ".identifier") if r["ident"] else []
+        heads[r["code"]] = (nm, ids)
+    x0 = pad + head_w
+    col_w = (width - pad - x0) / nc
+    cpad, cpad_y = 4.0, 2.8  # cell padding (sides, top/bottom)
+    inner = col_w - 2 * cpad
+    # column header: number circle + label (2 lines at most), as in process
+    rr = s["label"] * 0.85
+    col_lines = [_wrap_words(c["label"], s["eyebrow"], col_w - 6, 2, c["path"] + f".cols '{c['label']}'") for c in cols]
+    head_h = 2 * rr + 3.0 + max(len(cl) for cl in col_lines) * s["eyebrow"] * 1.2 + 5.0
+    # chips: label wrapped to 2 lines inside the cell; chips flow left to right and wrap
+    chip_lh = fs_chip * 1.2
+    chip_pad_x, chip_pad_y, gap = 3.0, 2.2, 2.5
+    chip_cache = {}
+
+    def chip_box(code, path):
+        if code not in chip_cache:
+            ln = _wrap_words(label_of[code], fs_chip, inner - 2 * chip_pad_x, 2, path + f".value '{code}'")
+            w = max(_measure(t, fs_chip) for t in ln) + 2 * chip_pad_x
+            h = len(ln) * chip_lh + 2 * chip_pad_y - (chip_lh - fs_chip)
+            chip_cache[code] = (ln, w, h)
+        return chip_cache[code]
+
+    def layout_cell(c):
+        """[(code, x, y)] relative to the cell's inner top-left, ref position, used height."""
+        placed, x, y, line_h = [], 0.0, 0.0, 0.0
+        for v in c["vals"]:
+            ln, w, h = chip_box(v, c["path"])
+            if x > 0 and x + w > inner:
+                x, y, line_h = 0.0, y + line_h + gap, 0.0
+            placed.append((v, x, y))
+            x += w + gap
+            line_h = max(line_h, h)
+        ref = None
+        if c["ref"]:
+            rw = _measure(c["ref"], fs_ref)
+            if rw > inner:
+                raise SvgDiagramError(f"{c['path']}: reference '{c['ref']}' is wider than the cell ({inner:.0f}pt); shorten it")
+            if x + rw <= inner:  # same line as the last chip, right-aligned
+                ref = (inner - rw, y + line_h - chip_pad_y)
+            else:
+                y, line_h = y + line_h + 1.5, fs_ref * 1.2
+                ref = (inner - rw, y + fs_ref)
+        return placed, ref, y + line_h
+
+    cells = {(c["row"], c["col"]): c for c in data["cells"]}
+    lay = {k: layout_cell(c) for k, c in cells.items()}
+    row_hs = []
+    for r in rows:
+        nm, ids = heads[r["code"]]
+        hh = len(nm) * lh_name + len(ids) * lh_id
+        ch_ = max([lay[(r["code"], j + 1)][2] for j in range(nc) if (r["code"], j + 1) in lay] + [0.0])
+        row_hs.append(max(hh, ch_) + 2 * cpad_y)
+    y0 = top + head_h
+    ybot = y0 + sum(row_hs)
+    # bands, rules, header column
+    y = y0
+    for i, r in enumerate(rows):
+        if i % 2 == 0:
+            svg.rect(pad, y, width - 2 * pad, row_hs[i], fill=p["paper_2"])
+        nm, ids = heads[r["code"]]
+        hh = len(nm) * lh_name + len(ids) * lh_id
+        ty = y + (row_hs[i] - hh) / 2
+        for k, t in enumerate(nm):
+            svg.text(hx, ty + fs_name * 0.88 + k * lh_name, t, fs_name, p["ink"], bold=True)
+        ty += len(nm) * lh_name
+        for k, t in enumerate(ids):
+            svg.text(hx, ty + fs_id * 0.88 + k * lh_id, t, fs_id, p["soft"])
+        y += row_hs[i]
+    y = y0
+    for i in range(nr + 1):
+        svg.out.append(f'<line x1="{pad:.2f}" y1="{y:.2f}" x2="{width - pad:.2f}" y2="{y:.2f}" stroke="{p["rule"]}" stroke-width="0.5"/>')
+        if i < nr:
+            y += row_hs[i]
+    for j in range(nc + 1):
+        xx = x0 + j * col_w
+        sw_ = 0.7 if j == 0 else 0.35
+        svg.out.append(f'<line x1="{xx:.2f}" y1="{y0:.2f}" x2="{xx:.2f}" y2="{ybot:.2f}" stroke="{p["rule"]}" stroke-width="{sw_}"/>')
+    for j, c in enumerate(cols):
+        cx = x0 + j * col_w + col_w / 2
+        svg.out.append(f'<circle cx="{cx:.2f}" cy="{top + rr:.2f}" r="{rr:.2f}" fill="{p["rule"]}" stroke="none"/>')
+        svg.text(cx, top + rr + s["chip"] * 0.36, str(j + 1), s["chip"] * 1.05, p["ink"], bold=True, anchor="middle")
+        for k, t in enumerate(col_lines[j]):
+            svg.text(cx, top + 2 * rr + 3.0 + s["eyebrow"] * 0.85 + k * s["eyebrow"] * 1.2, t, s["eyebrow"], p["muted"],
+                     anchor="middle")
+    # cells
+    used = []
+    y = y0
+    for i, r in enumerate(rows):
+        for j in range(nc):
+            k = (r["code"], j + 1)
+            if k not in lay:
+                continue  # an empty cell stays empty
+            placed, ref, hgt = lay[k]
+            cx0 = x0 + j * col_w + cpad
+            cy0 = y + (row_hs[i] - hgt) / 2
+            for code, dx, dy in placed:
+                ln, w, h = chip_box(code, cells[k]["path"])
+                face, line = colors[code]
+                svg.rect(cx0 + dx, cy0 + dy, w, h, fill=face, stroke=line, sw=0.5, rx=2)
+                for q, t in enumerate(ln):
+                    if len(ln) == 1:
+                        svg.chip_text(cx0 + dx + w / 2, cy0 + dy, h, t, fs_chip, line)
+                    else:
+                        svg.text(cx0 + dx + chip_pad_x, cy0 + dy + chip_pad_y + fs_chip * 0.86 + q * chip_lh, t, fs_chip, line)
+                if code not in used:
+                    used.append(code)
+            if ref:
+                svg.text(cx0 + ref[0], cy0 + ref[1], cells[k]["ref"], fs_ref, p["soft"])
+        y += row_hs[i]
+    # legend: the values actually used, in declaration order
+    end = ybot + 6.0
+    size = s["legend"]
+    row_h = size * 1.35 + 4.0
+    x, ly = pad, end + size
+    svg.text(x, ly, "VALUES", s["chip"], p["soft"], bold=True)
+    x += _measure("VALUES", s["chip"], True) + 6
+    for v in vals:
+        if v["code"] not in used:
+            continue
+        face, line = colors[v["code"]]
+        sw_w, sw_h = 12.0, size * 1.2
+        n_used = sum(1 for c in data["cells"] if v["code"] in c["vals"])
+        lab = f"{v['label']} ({n_used})"
+        item_w = sw_w + 4 + _measure(lab, size) + 12
+        if x + item_w > width - pad and x > pad + 40:
+            x, ly = pad, ly + row_h
+        svg.rect(x, ly - sw_h + 1.6, sw_w, sw_h, fill=face, stroke=line, sw=0.5, rx=2)
+        svg.text(x + sw_w + 4, ly, lab, size, p["muted"])
+        x += item_w
+    end = ly + 4.0
+    if any(c["ref"] for c in data["cells"]):
+        svg.text(pad, end + size + 1.0, "칸 오른쪽 아래 작은 글자는 참조 표기입니다. 빈 칸은 해당 없음입니다.", size, p["soft"])
+        end += size + 5.0
+    total = end + 2.0 + 8.0
+    if total > MATRIX_LIMITS[key]["max_h"]:
+        raise SvgDiagramError(f"diagram(matrix): the matrix is {total:.1f}pt tall; "
+                              f"{ {'presentation': '16:9', 'landscape': 'A4 landscape', 'document': 'A4'}[key]} fits "
+                              f"{MATRIX_LIMITS[key]['max_h']:.0f}pt at full size. Use fewer rows, fewer values per cell "
+                              f"or shorter value labels")
+    return _finish(svg, data.get("eyebrow"), end + 2.0)
+
+
 def build_svg_diagram(variant, body, width, palette, presentation=False, orientation="portrait"):
     """Parse the fenced block body and return (svg_text, caption)."""
     sizes = {k: v * (SLIDE_SCALE if presentation else 1.0) for k, v in DOC_SIZES.items()}
@@ -1664,4 +1998,9 @@ def build_svg_diagram(variant, body, width, palette, presentation=False, orienta
             sizes = {k: v * PROCESS_SLIDE_SCALE for k, v in DOC_SIZES.items()}
         data = parse_process(body)
         return build_process(data, width, palette, sizes, presentation, orientation), data.get("caption", "")
+    if variant == "matrix":
+        if presentation:  # like process: a dense grid keeps document-size text on slides
+            sizes = {k: v * PROCESS_SLIDE_SCALE for k, v in DOC_SIZES.items()}
+        data = parse_matrix(body)
+        return build_matrix(data, width, palette, sizes, presentation, orientation), data.get("caption", "")
     raise SvgDiagramError(f"unsupported svg diagram variant '{variant}'")
