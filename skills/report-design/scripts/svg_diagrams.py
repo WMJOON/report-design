@@ -1246,6 +1246,8 @@ def _validate_process(data, presentation, orientation="portrait"):
 # route would touch another card does it take a corridor route: out of the source, along the free gaps between the
 # lanes (tracks next to the lane rules) and the free channels between the step columns, into the target card.
 STUB = 6.0  # straight run out of / into a card before the first turn (longer than the arrow head)
+SHORT_STUB = 2.0  # short exit on the right side (no arrow head at the tail)
+AWAY_PORT = 2 * STUB  # extra start cost of the top/bottom side facing away from the target (the backtrack it forces)
 HIT_PAD = 1.5  # minimum clearance kept from other cards
 HIT_PAD_WIDE = 3.0  # preferred clearance; used only when its route costs at most WIDE_COST_FACTOR x the HIT_PAD route
 WIDE_COST_FACTOR = 1.15  # the clearance may not buy a much longer / more bent route (cost = length + 3 per bend + crossings)
@@ -1282,44 +1284,55 @@ def _simplify(pts):
     return res
 
 
-def _corridor_route(src, dst, others, xs, ys, used, dst_key, head, pad=HIT_PAD, want_cost=False):
+def _corridor_route(src, dst, others, xs, ys, used, dst_key, head, pad=HIT_PAD, want_cost=False, src_key=None):
     """Cheapest orthogonal route from src to dst avoiding other cards (grid of channel/track coordinates).
     Segments of routes already drawn to a different target never overlap; crossing them costs extra; sharing a
     run with a route to the same target is free (a shared trunk). Returns the point list (or (points, cost) with want_cost) or None."""
     import heapq
-    ports_s = [("R", (src["x"] + src["w"], src["y"] + src["h"] / 2), (1, 0), 0.0),
-               ("B", (src["x"] + src["w"] / 2, src["y"] + src["h"]), (0, 1), 5.0),
-               ("T", (src["x"] + src["w"] / 2, src["y"]), (0, -1), 5.0)]
-    ports_d = [("T", (dst["x"] + dst["w"] / 2, dst["y"]), (0, -1), 0.0),
-               ("B", (dst["x"] + dst["w"] / 2, dst["y"] + dst["h"]), (0, 1), 0.0),
-               ("L", (dst["x"], dst["y"] + dst["h"] / 2), (-1, 0), 4.0)]
+    # a side port facing away from the target (top when the target lies lower, bottom when higher) must come back
+    # at least the two stubs it went out: charge that backtrack up front so the right/near side wins a near tie
+    down = dst["y"] + dst["h"] / 2 > src["y"] + src["h"] / 2 + 0.01
+    up = dst["y"] + dst["h"] / 2 < src["y"] + src["h"] / 2 - 0.01
+    # (name, attach point, outward direction, extra cost, stub length). The right side also has a short exit: the
+    # tail carries no arrow head, so a line can turn 2pt out of the card into the near side of the column gap and
+    # enter the next column's card from the left without a jog across the gap.
+    ports_s = [("R", (src["x"] + src["w"], src["y"] + src["h"] / 2), (1, 0), 0.0, STUB),
+               ("R", (src["x"] + src["w"], src["y"] + src["h"] / 2), (1, 0), 0.0, SHORT_STUB),
+               ("B", (src["x"] + src["w"] / 2, src["y"] + src["h"]), (0, 1), 5.0 + (AWAY_PORT if up else 0.0), STUB),
+               ("T", (src["x"] + src["w"] / 2, src["y"]), (0, -1), 5.0 + (AWAY_PORT if down else 0.0), STUB)]
+    ports_d = [("T", (dst["x"] + dst["w"] / 2, dst["y"]), (0, -1), 0.0, STUB),
+               ("B", (dst["x"] + dst["w"] / 2, dst["y"] + dst["h"]), (0, 1), 0.0, STUB),
+               ("L", (dst["x"], dst["y"] + dst["h"] / 2), (-1, 0), 4.0, STUB)]
     rects = [(o["x"], o["y"], o["w"], o["h"]) for o in others] + [(src["x"], src["y"], src["w"], src["h"]),
                                                                  (dst["x"], dst["y"], dst["w"], dst["h"])]
-    stub = lambda pt, d: (pt[0] + d[0] * STUB, pt[1] + d[1] * STUB)  # noqa: E731
+    stub = lambda pt, d, ln: (pt[0] + d[0] * ln, pt[1] + d[1] * ln)  # noqa: E731
     xs, ys = set(xs), set(ys)
-    for _n, pt, d, _c in ports_s + ports_d:
-        q = stub(pt, d)
+    for _n, pt, d, _c, ln in ports_s + ports_d:
+        q = stub(pt, d, ln)
         xs.add(round(q[0], 3))
         ys.add(round(q[1], 3))
     xs, ys = sorted(xs), sorted(ys)
     xi = {round(v, 3): i for i, v in enumerate(xs)}
     yi = {round(v, 3): i for i, v in enumerate(ys)}
     goals = {}
-    for n, pt, d, c in ports_d:
-        q = stub(pt, d)
+    for n, pt, d, c, ln in ports_d:
+        q = stub(pt, d, ln)
         if overlaps_other_route([pt, q], used, dst_key):
             continue
-        goals[(xi[round(q[0], 3)], yi[round(q[1], 3)])] = (n, pt, q, c)
+        goals[(xi[round(q[0], 3)], yi[round(q[1], 3)])] = (n, pt, q, c, d)
     dirs = ((1, 0), (-1, 0), (0, 1), (0, -1))
     heap, best, prev = [], {}, {}
-    for n, pt, d, c in ports_s:
-        q = stub(pt, d)
+    for n, pt, d, c, ln in ports_s:
+        q = stub(pt, d, ln)
         st = (xi[round(q[0], 3)], yi[round(q[1], 3)], dirs.index(d))
         # a stub that already sits inside another card is not usable
-        if any(_seg_hits(pt, q, r, 0.0) for r in rects[:-2]) or overlaps_other_route([pt, q], used, dst_key):
+        # lines leaving the same node may share its first stub; a stub on another node's line is not usable
+        if any(_seg_hits(pt, q, r, 0.0) for r in rects[:-2]) or overlaps_other_route([pt, q], used, dst_key, src_key):
             continue
-        heapq.heappush(heap, (c + STUB, st))
-        best[st] = c + STUB
+        if st in best and best[st] <= c + ln:
+            continue
+        heapq.heappush(heap, (c + ln, st))
+        best[st] = c + ln
         prev[st] = ("start", n, pt, q)
     found = None
     while heap:
@@ -1327,7 +1340,7 @@ def _corridor_route(src, dst, others, xs, ys, used, dst_key, head, pad=HIT_PAD, 
         if cost > best.get(st, 1e18) + 1e-9:
             continue
         i, j, di = st
-        if (i, j) in goals:
+        if (i, j) in goals and dirs[di] != goals[(i, j)][4]:  # arriving along the stub's outward direction would fold back
             found = (cost + goals[(i, j)][3], st)
             break
         for dj, (ddx, ddy) in enumerate(dirs):
@@ -1342,7 +1355,7 @@ def _corridor_route(src, dst, others, xs, ys, used, dst_key, head, pad=HIT_PAD, 
             length = abs(b[0] - a[0]) + abs(b[1] - a[1])
             extra = 0.0 if dj == di else 3.0
             blocked = False
-            for (o, c0, lo, hi, key) in used:
+            for (o, c0, lo, hi, key, _src) in used:
                 horiz = abs(a[1] - b[1]) < 0.01
                 if horiz and o == "h" and abs(c0 - a[1]) < 0.05 and min(max(a[0], b[0]), hi) - max(min(a[0], b[0]), lo) > 0.01:
                     if key != dst_key:
@@ -1368,7 +1381,7 @@ def _corridor_route(src, dst, others, xs, ys, used, dst_key, head, pad=HIT_PAD, 
     if not found:
         return None
     _total, st = found
-    n, pt_end, q_end, _c = goals[(st[0], st[1])]
+    n, pt_end, q_end, _c, _d = goals[(st[0], st[1])]
     chain = []
     cur = st
     while True:
@@ -1380,13 +1393,14 @@ def _corridor_route(src, dst, others, xs, ys, used, dst_key, head, pad=HIT_PAD, 
         cur = pv
 
 
-def overlaps_other_route(pts, used, dst_key):
-    """True when a straight run of pts lies on top of a run already drawn to a different target."""
+def overlaps_other_route(pts, used, dst_key, src_key=None):
+    """True when a straight run of pts lies on top of a run already drawn to a different target
+    (runs of lines from src_key, when given, are ignored: lines leaving the same node share its first stub)."""
     for k in range(len(pts) - 1):
         a, b = pts[k], pts[k + 1]
         horiz = abs(a[1] - b[1]) < 0.01
-        for (o, c0, lo, hi, key) in used:
-            if key == dst_key:
+        for (o, c0, lo, hi, key, src) in used:
+            if key == dst_key or (src_key is not None and src == src_key):
                 continue
             if horiz and o == "h" and abs(c0 - a[1]) < 0.05 and min(max(a[0], b[0]), hi) - max(min(a[0], b[0]), lo) > 0.01:
                 return True
@@ -1395,13 +1409,13 @@ def overlaps_other_route(pts, used, dst_key):
     return False
 
 
-def _register_route(used, pts, dst_key):
+def _register_route(used, pts, dst_key, src_key=None):
     for k in range(len(pts) - 1):
         a, b = pts[k], pts[k + 1]
         if abs(a[1] - b[1]) < 0.01:
-            used.append(("h", a[1], min(a[0], b[0]), max(a[0], b[0]), dst_key))
+            used.append(("h", a[1], min(a[0], b[0]), max(a[0], b[0]), dst_key, src_key))
         else:
-            used.append(("v", a[0], min(a[1], b[1]), max(a[1], b[1]), dst_key))
+            used.append(("v", a[0], min(a[1], b[1]), max(a[1], b[1]), dst_key, src_key))
 
 
 def build_process(data, width, palette, sizes, presentation=False, orientation="portrait"):
@@ -1516,7 +1530,7 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
         others = [(bx["x"], bx["y"], bx["w"], bx["h"]) for k, bx in boxes.items() if k not in (a["src"], a["dst"])]
         a["pts"], a["clash"] = pts, bool(path_hits(pts, others, 0.6)) or overlaps_other_route(pts, route_used, a["dst"])
         if not a["clash"]:
-            _register_route(route_used, pts, a["dst"])
+            _register_route(route_used, pts, a["dst"], a["src"])
     chan_xs = [x0 + j * slot + off for j in range(ns + 1) for off in (-2.0, 0.0, 2.0)]
     track_ys = [y0 + k * lane_h + off for k in range(nl + 1) for off in (-4.2, -2.8, -1.4, 1.4, 2.8, 4.2)
                 if y0 + 1.0 < y0 + k * lane_h + off < ybot - 1.0]
@@ -1525,8 +1539,8 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
         if a["clash"]:
             sb, db = boxes[a["src"]], boxes[a["dst"]]
             others = [bx for k, bx in boxes.items() if k not in (a["src"], a["dst"])]
-            narrow = _corridor_route(sb, db, others, chan_xs, track_ys, route_used, a["dst"], 4.7, HIT_PAD, True)
-            wide = _corridor_route(sb, db, others, chan_xs, track_ys, route_used, a["dst"], 4.7, HIT_PAD_WIDE, True)
+            narrow = _corridor_route(sb, db, others, chan_xs, track_ys, route_used, a["dst"], 4.7, HIT_PAD, True, a["src"])
+            wide = _corridor_route(sb, db, others, chan_xs, track_ys, route_used, a["dst"], 4.7, HIT_PAD_WIDE, True, a["src"])
             # the 3pt clearance is only worth it when it does not make the route much longer or more bent
             pick = wide if wide and (not narrow or wide[1] <= narrow[1] * WIDE_COST_FACTOR + 1e-9) else narrow
             pts = pick[0] if pick else None
@@ -1534,7 +1548,7 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
                 raise SvgDiagramError(f"{a['path']}: no free route for this arrow between {a['src'][0]},{a['src'][1]} and "
                                       f"{a['dst'][0]},{a['dst'][1]}; move a node to another step or lane")
             a["pts"] = pts
-            _register_route(route_used, pts, a["dst"])
+            _register_route(route_used, pts, a["dst"], a["src"])
     for a in data["arrows"]:
         style = "focal" if a["focal"] else a["style"]
         used_styles.add(style)

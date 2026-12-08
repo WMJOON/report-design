@@ -337,4 +337,76 @@ check("a short neighbour-column arrow stays short (C,6>B,7 <= 80pt, <= 3 bends)"
 check("a straight same-lane run stays a single segment (B,6>C,6 vertical)", len(ls_[3]) == 2, ls_[3])
 check("short-route case: no card crossing", crossings(cs, ls_) == 0, crossings(cs, ls_))
 check("wide route is taken only within the cost factor", 1.0 < sd.WIDE_COST_FACTOR <= 1.3, sd.WIDE_COST_FACTOR)
+# ---- v0.8.11: lines leaving the same node share its first stub; no detour over the top of the source ----
+SRC_A = """lanes: P=처리 | B=분기 | T=전환
+steps: 단1 | 단2 | 단3 | 단4 | 단5
+- P | 1 | 카드P1 | 설명 |
+- P | 2 | 카드P2 | 설명 |
+- P | 3 | 카드P3 | 설명 |
+- P | 4 | 카드P4 | 설명 |
+- P | 5 | 카드P5 | 설명 |
+- B | 1 | 카드B1 | 설명 |
+- T | 4 | 카드T4 | 설명 |
+- T | 5 | 카드T5 | 설명 |
+- P,1 > P,2
+- P,2 > P,3
+- P,3 > P,4
+- P,4 > P,5
+- P,1 > B,1
+- P,3 > T,4 | trigger
+- P,4 > T,4 | trigger
+- P,4 > T,5 | trigger
+"""
+SRC_B = """lanes: P=처리 | B=분기 | T=전환
+steps: 단1 | 단2 | 단3 | 단4 | 단5
+- P | 2 | 카드P2 | 설명 |
+- P | 3 | 카드P3 | 설명 |
+- P | 5 | 카드P5 | 설명 |
+- B | 4 | 카드B4 | 설명 |
+- B | 5 | 카드B5 | 설명 |
+- T | 1 | 카드T1 | 설명 |
+- T | 3 | 카드T3 | 설명 |
+- T,1 > P,2 | trigger
+- P,2 > P,3
+- P,3 > P,5
+- P,3 > B,4
+- P,3 > T,3 | trigger
+- B,5 > P,5
+"""
+
+
+def proper_crossings(p, q):
+    """Points where a run of p crosses a run of q at right angles inside both runs (touching ends do not count)."""
+    n = 0
+    for k in range(len(p) - 1):
+        for m in range(len(q) - 1):
+            (a, b), (c, d) = (p[k], p[k + 1]), (q[m], q[m + 1])
+            if abs(a[1] - b[1]) < 0.01 and abs(c[0] - d[0]) < 0.01:
+                h, v = (a, b), (c, d)
+            elif abs(a[0] - b[0]) < 0.01 and abs(c[1] - d[1]) < 0.01:
+                h, v = (c, d), (a, b)
+            else:
+                continue
+            if min(h[0][0], h[1][0]) + 0.05 < v[0][0] < max(h[0][0], h[1][0]) - 0.05 and \
+                    min(v[0][1], v[1][1]) + 0.05 < h[0][1] < max(v[0][1], v[1][1]) - 0.05:
+                n += 1
+    return n
+
+
+for nm, src_, n_arr, idx, mates, top_y in (("a", SRC_A, 8, 7, (3, 6), None), ("b", SRC_B, 6, 3, (2, 4), None)):
+    svg_ = sd.build_svg_diagram("process", src_, 760, palx, orientation="landscape")[0]
+    cx_, lx_ = geometry(svg_, n_arr)
+    pl = lx_[idx]
+    src_card = next(c for c in cx_ if abs(c[0] + c[2] - pl[0][0]) < 0.6 or (c[0] < pl[0][0] < c[0] + c[2] and abs(c[1] - pl[0][1]) < 0.6))
+    check(f"({nm}) the arrow does not leave over the top of its source", abs(pl[0][1] - src_card[1]) > 0.6, pl[:2])
+    check(f"({nm}) it never runs above its source card", min(y for _x, y in pl) >= src_card[1] - 0.01, pl)
+    check(f"({nm}) short and simple (<= 110pt, <= 3 bends)", plen(pl) <= 110 and len(pl) - 2 <= 3, (plen(pl), pl))
+    check(f"({nm}) no crossing with lines from the same source", all(proper_crossings(pl, lx_[m]) == 0 for m in mates),
+          [proper_crossings(pl, lx_[m]) for m in mates])
+    check(f"({nm}) no connector crosses a card", crossings(cx_, lx_) == 0, crossings(cx_, lx_))
+# a run of a line from the same node does not block the stub, one from another node still does
+_u = []
+sd._register_route(_u, [(10.0, 20.0), (40.0, 20.0)], ("Z", 9), ("P", 3))
+check("same-source run is ignored for the stub check", not sd.overlaps_other_route([(10.0, 20.0), (16.0, 20.0)], _u, ("B", 4), ("P", 3)))
+check("a run from another node still blocks", sd.overlaps_other_route([(10.0, 20.0), (16.0, 20.0)], _u, ("B", 4), ("P", 2)))
 sys.exit(1 if fails else 0)
