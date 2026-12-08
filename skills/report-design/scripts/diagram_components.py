@@ -2167,12 +2167,14 @@ class DiagramFlowable(Flowable):
         def y_of(v):
             return bot + (v - lo) / (hi - lo) * ph
 
-        for r_i, r in enumerate(rows):   # 강조 x 위치: 옅은 띠
+        for r_i, r in enumerate(rows):   # 강조 x 위치: 옅은 띠 (플롯 영역 안으로 잘라 끝점에서도 카드 밖으로 나가지 않게)
             if r.get("accent"):
                 half = pw / (n - 1) * 0.42
+                left = max(px, x_of(r_i) - half)
+                right = min(px + pw, x_of(r_i) + half)
                 canvas.saveState()
                 canvas.setFillColor(_hex(dp["accent_tint"] if "accent_tint" in dp else _blend(dp["accent"], self.white, 0.88)))
-                canvas.rect(x_of(r_i) - half, bot, 2 * half, ph, stroke=0, fill=1)
+                canvas.rect(left, bot, right - left, ph, stroke=0, fill=1)
                 canvas.restoreState()
         canvas.saveState()
         canvas.setFont("DS-Semibold", det["tick_size"])
