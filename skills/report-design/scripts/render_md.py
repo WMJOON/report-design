@@ -690,8 +690,9 @@ def parse_markdown(md_text, mode):
                 blocks.append({"kind": "diagram", "data": parse_diagram_block(dm.group(1).lower(), content, mode)})
             elif cm:
                 cols = [c.strip() for c in re.split(r"^\s*\|\|\|\s*$", content, flags=re.M) if c.strip()]
-                ratio, bare = _parse_column_options(cm.group(2), int(cm.group(1)))
-                blocks.append({"kind": "columns", "ncols": int(cm.group(1)), "ratio": ratio, "bare": bare, "cells": cols})
+                ratio, bare, frame_none = _parse_column_options(cm.group(2), int(cm.group(1)))
+                blocks.append({"kind": "columns", "ncols": int(cm.group(1)), "ratio": ratio, "bare": bare,
+                               "frame_none": frame_none, "cells": cols})
             elif gm:
                 cells = [c.strip() for c in re.split(r"^\s*\|\|\|\s*$", content, flags=re.M) if c.strip()]
                 blocks.append({"kind": "grid2x2", "cells": cells[:4]})
@@ -1044,9 +1045,11 @@ def _parse_column_options(rest, ncols):
       bare             cells holding a diagram or image lose their card/panel (text cells keep theirs)
       bare=all         every cell loses its card/panel
       bare=1 / bare=1,2   only the listed cells (1-based) lose it
-    Other words are ignored as before v0.9.2. Returns (spec or None, bare) where spec is ("spans"|"ratio", numbers) and
+      frame=none       figures also lose their own frame (grey rounded panel, border, top label); default frame=keep
+    `bare` only removes the column card around a cell; a diagram keeps its own frame as in A4 unless frame=none.
+    Other words are ignored as before v0.9.2. Returns (spec or None, bare, frame_none) where spec is ("spans"|"ratio", numbers) and
     bare is None, "figures", "all" or a set of cell numbers."""
-    ratio, bare = None, None
+    ratio, bare, frame_none = None, None, False
     for tok in rest.split():
         low = tok.lower()
         if low == "bare":
@@ -1059,9 +1062,13 @@ def _parse_column_options(rest, ncols):
                 bare = {int(n) for n in val.split(",")}
             else:
                 raise ValueError(f"columns {ncols} {tok}: use bare, bare=all, or bare=<cell numbers 1-{ncols}> like bare=1,2")
+        elif low.startswith("frame="):
+            if low[6:] not in ("none", "keep"):
+                raise ValueError(f"columns {ncols} {tok}: use frame=none (figures without their frame) or frame=keep (default)")
+            frame_none = low[6:] == "none"
         elif re.fullmatch(r"[\d:./]+", tok):
             ratio = _parse_column_ratio(tok, ncols)
-    return ratio, bare
+    return ratio, bare, frame_none
 
 
 def _parse_column_ratio(token, ncols):
@@ -1590,9 +1597,10 @@ class SvgFlowable(Flowable):
 
 
 def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=None,
-                        bare_diagrams=False, fig_max_h=None):
-    """bare_diagrams / fig_max_h are set only for `columns` cells that asked for a ratio or `bare` (v0.9.2):
-    diagrams lose their panel frame, and figures may grow up to fig_max_h (the slide body height) instead of 0.78 of the frame."""
+                        bare_diagrams=False, fig_max_h=None, frame_none=False):
+    """bare_diagrams / fig_max_h / frame_none are set only for `columns` cells that asked for a ratio, `bare` or `frame=none`:
+    bare_diagrams = the cell has no card, so its figure is centred; frame_none = diagrams also drop their own frame (v0.9.3, default keeps it);
+    figures may grow up to fig_max_h (the slide body height, frame included) instead of 0.78 of the frame."""
     c = tokens["color"]
     presentation = mode == "slide"
     gap = tokens["spacing"]["row_gap"]
@@ -1611,11 +1619,11 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             story.append(Paragraph(inline_md(meta["subtitle"]), style["subtitle"]))
         story.append(Spacer(1, gap * 0.6))
 
-    def _build_cell(cell_md, cell_w, boxed=False, pad=12.0, top_rule=None, bare=False, fig_h=None):
+    def _build_cell(cell_md, cell_w, boxed=False, pad=12.0, top_rule=None, bare=False, fig_h=None, frame_none=False):
         _, cblocks = parse_markdown(cell_md, mode)
         inner_w = cell_w - (2 * pad if boxed else 0.0)
         raw_flows = blocks_to_flowables({}, cblocks, tokens, style, inner_w, frame_height, mode, base_dir=base_dir,
-                                        bare_diagrams=bare, fig_max_h=fig_h)
+                                        bare_diagrams=bare, fig_max_h=fig_h, frame_none=frame_none)
         flat = []
         for f in raw_flows:
             if isinstance(f, KeepTogether):
@@ -1832,7 +1840,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             if ddata.get("title"):
                 sub_key = "subhead" if presentation else "h3"
                 items.append(Paragraph(inline_md(ddata["title"]), style[sub_key]))
-            items.append(DiagramFlowable(ddata, tokens, presentation=presentation, bare=bare_diagrams))
+            items.append(DiagramFlowable(ddata, tokens, presentation=presentation, bare=frame_none))
             fig = KeepTogether(items)
             fig._rd_fig = True
             story.append(fig)
@@ -1847,7 +1855,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
 
             def _load(width_pt):
                 text, cap = build_svg_diagram(blk["variant"], blk["content"], width_pt, pal, presentation=presentation,
-                                              orientation=orient, bare=bare_diagrams,
+                                              orientation=orient, bare=frame_none,
                                               fit_h=(max_h - 34.0) if fig_max_h else None)
                 with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as tf:
                     tf.write(text)
@@ -1860,6 +1868,10 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             max_h = (frame_height * 0.78) if presentation else (frame_height * 0.9)
             if fig_max_h:
                 max_h = fig_max_h
+            elif presentation and blk["variant"] == "matrix" and slide_header_h:
+                # v0.9.3: a slide matrix may be up to 340pt tall (svg_diagrams.MATRIX_LIMITS); give it the whole body under the
+                # headline so a tall one is scaled down to ~92% at most instead of the 0.78-of-frame box (~84%).
+                max_h = max(max_h, frame_height - slide_header_h - 16.0)
             drawing, caption = _load(content_width)
             if presentation and caption and blk["variant"] in ("process", "matrix"):
                 max_h -= 34.0  # a lane x step grid is tall: leave room for the caption line under it
@@ -1884,7 +1896,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             # svglib reads unitless SVG sizes as px (x0.75); scale back so 1 SVG unit = 1pt at the text width.
             scale = min(content_width / drawing.width, max_h / drawing.height)
             svg_fl = SvgFlowable(drawing, drawing.width * scale, drawing.height * scale)
-            svg_fl._rd_center = bare_diagrams  # a bare figure has no frame to anchor against: centre it in its cell
+            svg_fl._rd_center = bare_diagrams  # a cell without a card: centre the figure when it is narrower than the cell
             items = [svg_fl]
             if caption:
                 items.append(Spacer(1, 4))
@@ -1911,7 +1923,8 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             pad = 16.0 if presentation else 10.0
             stacks = []
             bare = blk.get("bare")
-            new_opts = ratio is not None or bare is not None
+            frame_none = bool(blk.get("frame_none"))
+            new_opts = ratio is not None or bare is not None or frame_none
             fig_h = max(frame_height - slide_header_h - 16.0, 0.0) if (new_opts and presentation and slide_header_h) else None
             for cw_i, cell_md in zip(cws, cells):
                 has_diag = "```diagram" in cell_md or "````diagram" in cell_md
@@ -1920,10 +1933,11 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 cell_no = len(stacks) + 1
                 unboxed = (bare == "all") or (isinstance(bare, set) and cell_no in bare) or (bare == "figures" and has_fig)
                 if unboxed:
-                    stacks.append(_build_cell(cell_md, cw_i, boxed=False, pad=0.0, top_rule=None, bare=has_fig, fig_h=fig_h if has_fig else None))
+                    stacks.append(_build_cell(cell_md, cw_i, boxed=False, pad=0.0, top_rule=None, bare=has_fig, fig_h=fig_h if has_fig else None,
+                                              frame_none=frame_none and has_fig))
                 else:
                     stacks.append(_build_cell(cell_md, cw_i, boxed=not has_diag, pad=pad, top_rule=c["primary"] if not has_diag else None,
-                                              bare=False, fig_h=fig_h if has_fig else None))
+                                              bare=False, fig_h=fig_h if has_fig else None, frame_none=frame_none and has_fig))
             # Equalize card heights across columns
             max_h = max(st.wrap(cw_i, frame_height)[1] for st, cw_i in zip(stacks, cws))
             for st in stacks:

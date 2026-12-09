@@ -847,7 +847,26 @@ def _draw_kind_legend(svg, styles, top, width, pad, path, centered=False):
     return rows * row_h
 
 
-def build_architecture(data, width, palette, sizes):
+# 16:9 architecture nodes (v0.9.3): a title that does not fit on one line wraps to 2, a subtitle may take 3 lines (A4: 1 and 2).
+# Every node box grows to the tallest text, so nothing overlaps or is cut; the whole diagram must stay under this height
+# (slide figure box ~318pt -> text >= ~91% of the normal slide size), otherwise it is rejected with a clear error.
+ARCH_SLIDE_TITLE_LINES = 2
+ARCH_SLIDE_BODY_LINES = 3
+ARCH_SLIDE_EXPANDED_MAX_H = 350.0
+
+
+def _arch_title_lines(title, size, limit, path, presentation):
+    """Title lines: one line as before; on slides a too-wide title wraps (after spaces, '·' or ',') into at most 2 lines."""
+    if _measure(title, size, True) <= limit or not presentation:
+        _check(title, size, limit, path, bold=True)
+        return [title]
+    lines = _wrap(title, size, limit * 0.94, ARCH_SLIDE_TITLE_LINES, path)
+    for ln in lines:
+        _check(ln, size, limit, path, bold=True)
+    return lines
+
+
+def build_architecture(data, width, palette, sizes, presentation=False):
     svg = _Svg(width, palette, sizes)
     p, s = palette, sizes
     pad = 10.0
@@ -869,10 +888,17 @@ def build_architecture(data, width, palette, sizes):
     # zones hug their nodes (5pt), so the gutter must hold a label between two zone borders
     gutter = min(max(col_w * 0.2, 22.0, label_w + (20.0 if data["groups"] else 10.0)), col_w * 0.45)
     node_w = col_w - gutter
-    bodies = {n["title"]: (_wrap(n["body"], s["body"], node_w - 7 - tx, 2, n["path"] + ".body") if n["body"] else [])
+    body_max = ARCH_SLIDE_BODY_LINES if presentation else 2
+    bodies = {n["title"]: (_wrap(n["body"], s["body"], node_w - 7 - tx, body_max, n["path"] + ".body") if n["body"] else [])
+              for n in data["nodes"]}
+    titles = {n["title"]: _arch_title_lines(n["title"], s["title"], node_w - 7 - tx, n["path"] + ".title", presentation)
               for n in data["nodes"]}
     body_lines = max(len(v) for v in bodies.values())
-    node_h = 7.0 + (chip_h + 2.6 if chip_mode else 0.0) + s["title"] + (4.0 + body_lines * (s["body"] + 2.4) if body_lines else 0) + 6.0
+    title_lines = max(len(v) for v in titles.values())
+    title_lh = s["title"] * 1.2
+    expanded = presentation and (title_lines > 1 or body_lines > 2)
+    node_h = (7.0 + (chip_h + 2.6 if chip_mode else 0.0) + s["title"] + (title_lines - 1) * title_lh
+              + (4.0 + body_lines * (s["body"] + 2.4) if body_lines else 0) + 6.0)
     row_gap = max(node_h * 0.8, 22.0)
     y0 = top + group_head + 8.0
     boxes = {}
@@ -882,7 +908,6 @@ def build_architecture(data, width, palette, sizes):
         x = pad + (n["col"] - 1) * col_w + gutter / 2
         y = y0 + (n["row"] - 1) * (node_h + row_gap)
         boxes[n["title"]] = {"x": x, "y": y, "w": node_w, "h": node_h, "col": n["col"], "row": n["row"]}
-        _check(n["title"], s["title"], node_w - 7 - tx, n["path"] + ".title", bold=True)
     bottom = y0 + nrows * node_h + (nrows - 1) * row_gap + 8.0
     for g in data["groups"]:
         gx = pad + (g["c1"] - 1) * col_w + gutter / 2 - 5.0
@@ -907,7 +932,10 @@ def build_architecture(data, width, palette, sizes):
         elif ks:
             _draw_stripes(svg, b["x"], b["y"], b["h"], ks["band"], ks["stripes"], sk, 1.5 if sk > 1 else 3.5)
         ty = b["y"] + 7.0 + (chip_h + 2.6 if chip_mode else 0.0) + s["title"]
-        svg.text(b["x"] + tx, ty, n["title"], s["title"], p["ink"], bold=True)
+        tl = titles[n["title"]]
+        for k, ln in enumerate(tl):
+            svg.text(b["x"] + tx, ty + k * title_lh, ln, s["title"], p["ink"], bold=True)
+        ty += (len(tl) - 1) * title_lh
         for k, ln in enumerate(bodies[n["title"]]):
             svg.text(b["x"] + tx, ty + 4.0 + s["body"] + k * (s["body"] + 2.4), ln, s["body"], p["muted"])
     for e in data["edges"]:
@@ -918,6 +946,10 @@ def build_architecture(data, width, palette, sizes):
     end = bottom + 4.0
     if kstyle:
         end += 4.0 + _draw_kind_legend(svg, kstyle, end + 2.0, width, pad, "diagram(architecture).kinds")
+    if expanded and end > ARCH_SLIDE_EXPANDED_MAX_H:
+        raise SvgDiagramError(f"diagram(architecture): node text needs {title_lines} title and {body_lines} subtitle lines, so the "
+                              f"diagram is {end:.0f}pt tall; 16:9 keeps text readable up to {ARCH_SLIDE_EXPANDED_MAX_H:.0f}pt. "
+                              f"Use fewer rows, shorter titles or subtitles")
     return _finish(svg, data.get("eyebrow"), end)
 
 
@@ -1660,7 +1692,7 @@ MATRIX_LIMITS = {  # (min, max) rows / cols per layout and the tallest drawing t
     # would get smaller than the body typography, so the render stops instead
     "document": {"rows": (2, 16), "cols": (2, 4), "max_h": 640.0},
     "landscape": {"rows": (2, 12), "cols": (2, 6), "max_h": 420.0},
-    "presentation": {"rows": (2, 10), "cols": (2, 6), "max_h": 280.0},  # 0.78 frame minus a caption line
+    "presentation": {"rows": (2, 10), "cols": (2, 6), "max_h": 340.0},  # 0.78 frame minus a caption line
 }
 MATRIX_MAX_CHIPS = 3  # chips in one cell
 MATRIX_MAX_VALUES = MAX_KINDS  # same distinguishability limit as kinds
@@ -2000,7 +2032,7 @@ def _build_svg_diagram(variant, body, width, palette, presentation=False, orient
     sizes = {k: v * (SLIDE_SCALE if presentation else 1.0) for k, v in DOC_SIZES.items()}
     if variant == "architecture":
         data = parse_architecture(body)
-        return build_architecture(data, width, palette, sizes), data.get("caption", "")
+        return build_architecture(data, width, palette, sizes, presentation), data.get("caption", "")
     if variant == "schema":
         data = parse_schema(body)
         return build_schema(data, width, palette, sizes), data.get("caption", "")

@@ -64,7 +64,7 @@ When the input `.md` was rendered by `document-design-system` (`scripts/render.p
 
 Load only the reference needed for the current task:
 - [assets/ontology/data-visualization.ttl](assets/ontology/data-visualization.ttl) — RDF/OWL catalog mapping 21 visualization types (19 `native`, 2 `diagram-design` template references); with [viz-vocabulary.ttl](assets/ontology/viz-vocabulary.ttl) (`rd:semanticColor`, `rd:dashPattern`, `rd:stripes`), [viz-shapes.ttl](assets/ontology/viz-shapes.ttl) (SHACL) and built-in [viz-concepts.ttl](assets/ontology/viz-concepts.ttl) for `~Customer`-style node kinds (`scripts/init_concepts.py`, `scripts/validate_concepts.py`)
-- [references/markdown-guide.md](references/markdown-guide.md) — Markdown syntax, `columns 2|3` (slide grid ratios `4/6`·`2:3`, `bare`, height-fit figures), `grid 2x2`, image embedding, and `{layout, theme}.ttl` rules
+- [references/markdown-guide.md](references/markdown-guide.md) — Markdown syntax, `columns 2|3` (slide grid ratios `4/6`·`2:3`, `bare` (column card only), `frame=none`, height-fit figures), `grid 2x2`, image embedding, and `{layout, theme}.ttl` rules
 - [references/diagram-grammar.md](references/diagram-grammar.md) — exact DSL syntax for `steps`, `boundary`, `pipeline`, `layers`, `cycle`, `timeline`, `gantt`, `quadrant`, `compare`, `tree`, `funnel`, `pyramid`, `venn`, `architecture`, `schema`, `process`, `matrix`
 - [references/diagram-catalog.md](references/diagram-catalog.md) — `diagram-design` selection matrix and 20 copy-paste recipes
 - [references/slide-patterns.md](references/slide-patterns.md) — 16:9 slide deck composition archetypes (`--layout slide`)

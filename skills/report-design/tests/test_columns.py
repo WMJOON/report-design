@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""slide `columns` ratio / `bare` option and height-fit figures (v0.9.2): `python3 tests/test_columns.py` (all data is fictional)."""
+"""slide `columns` ratio / `bare` / `frame` options and height-fit figures (v0.9.2, v0.9.3): `python3 tests/test_columns.py` (all data is fictional)."""
 import re
 import subprocess
 import sys
@@ -28,16 +28,17 @@ def opts(rest, n=2):
     return rm._parse_column_options(rest, n)
 
 
-check("no option: equal widths, boxed (unchanged)", opts("") == (None, None))
-check("4/6 = grid columns", opts(" 4/6") == (("spans", [4, 6]), None))
-check("2:3 = ratio", opts(" 2:3") == (("ratio", [2.0, 3.0]), None))
-check("35:65 = ratio", opts(" 35:65") == (("ratio", [35.0, 65.0]), None))
-check("3 columns", opts(" 3/4/3", 3) == (("spans", [3, 4, 3]), None))
-check("bare alone = figure cells only", opts(" bare") == (None, "figures"))
-check("ratio and bare in either order", opts(" 2:3 bare") == (("ratio", [2.0, 3.0]), "figures") and opts(" bare 2:3") == (("ratio", [2.0, 3.0]), "figures"))
-check("bare=all", opts(" 4/6 bare=all") == (("spans", [4, 6]), "all"))
-check("bare=1 / bare=1,2 pick cells", opts(" bare=1") == (None, {1}) and opts(" bare=2,1") == (None, {1, 2}))
-check("unknown words are ignored as before", opts(" something") == (None, None))
+check("no option: equal widths, boxed (unchanged)", opts("") == (None, None, False))
+check("4/6 = grid columns", opts(" 4/6") == (("spans", [4, 6]), None, False))
+check("2:3 = ratio", opts(" 2:3") == (("ratio", [2.0, 3.0]), None, False))
+check("35:65 = ratio", opts(" 35:65") == (("ratio", [35.0, 65.0]), None, False))
+check("3 columns", opts(" 3/4/3", 3) == (("spans", [3, 4, 3]), None, False))
+check("bare alone = figure cells only", opts(" bare") == (None, "figures", False))
+check("ratio and bare in either order", opts(" 2:3 bare") == (("ratio", [2.0, 3.0]), "figures", False) and opts(" bare 2:3") == (("ratio", [2.0, 3.0]), "figures", False))
+check("bare=all", opts(" 4/6 bare=all") == (("spans", [4, 6]), "all", False))
+check("bare=1 / bare=1,2 pick cells", opts(" bare=1") == (None, {1}, False) and opts(" bare=2,1") == (None, {1, 2}, False))
+check("frame=none drops the figure frame; frame=keep is the default", opts(" bare=all frame=none")[2] is True and opts(" frame=keep")[2] is False and opts(" bare")[2] is False)
+check("unknown words are ignored as before", opts(" something") == (None, None, False))
 
 
 def parse_err(rest, ncols, needle):
@@ -54,6 +55,7 @@ parse_err(" 4.5/5.5", 2, "whole numbers")
 parse_err(" 4/6/1", 2, "needs 2 numbers")
 parse_err(" 3:4:3", 2, "needs 2 numbers")
 parse_err(" 4/6:1", 2, "not both")
+parse_err(" frame=thin", 2, "frame=none")
 parse_err(" bare=3", 2, "bare=<cell numbers 1-2>")
 parse_err(" bare=x", 2, "bare=<cell numbers 1-2>")
 
@@ -130,6 +132,8 @@ def expect_ok(name, kind, body, head="columns 2 4/6 bare=all"):
     check(name, fits, err[-250:])
 
 
+for head in ("columns 2 4/6 frame=none", "columns 2 4/6 bare=all frame=none"):
+    expect_ok(f"tree 5x3 in '{head}'", "tree", TREE, head)
 for head in ("columns 2", "columns 2 5/5", "columns 2 bare", "columns 2 5/5 bare", "columns 2 5/5 bare=all", "columns 2 3/7 bare=1", "columns 2 bare=2", "columns 2 4/6", "columns 2 2:3 bare=all"):
     expect_ok(f"tree 5x3 in '{head}'", "tree", TREE, head)
 expect_ok("process 4 lanes, 4/6 bare=all", "process", PROC)
@@ -184,15 +188,15 @@ for kind, body in (("tree", TREE), ("process", PROC), ("matrix", MATRIX), ("arch
             if isinstance(ch, rm.SvgFlowable):
                 check(f"{kind}: svg aspect ratio kept", abs(ch.width / ch.height - ch.drawing.width / ch.drawing.height) < 1e-3)
 
-# ---- bare really removes the panel; default keeps it ------------------------------------
+# ---- the figure's own frame: kept by default (also with bare), removed only by frame=none ------------------------------------
 tk, _ = load_design_system("slide", "editorial")
 pal = dict(tk["diagram_palette"], viz=tk.get("viz_palette", {}), concepts=tk.get("concepts"))
 framed, _ = sd.build_svg_diagram("process", PROC, 400.0, pal, True)
 bare, _ = sd.build_svg_diagram("process", PROC, 400.0, pal, True, bare=True)
 panel = re.compile(r'<rect x="0\.4" y="0\.4" ')
 check("svg panel frame present by default", bool(panel.search(framed)))
-check("svg panel frame removed with bare", not panel.search(bare) and framed.count("<rect") == bare.count("<rect") + 1)
-check("bare keeps the eyebrow text", "가상 4 레인" in bare)
+check("svg panel frame removed with the frame option (frame=none)", not panel.search(bare) and framed.count("<rect") == bare.count("<rect") + 1)
+check("frame=none keeps the eyebrow text", "가상 4 레인" in bare)
 
 # ---- height-fit: a short figure grows when the cell is tall (text gets larger, never smaller) -------------
 a1 = sd.build_svg_diagram("architecture", ARCH, 800.0, pal, True)[0]
@@ -232,4 +236,168 @@ check("render with a 12-column layout accepts 6/6", r.returncode == 0, r.stderr[
 md.write_text(md.read_text(encoding="utf-8").replace("6/6", "6/7"), encoding="utf-8")
 r = subprocess.run([PY, str(SK / "scripts" / "render_md.py"), "-i", str(md), "-o", str(d / "o.pdf"), "--layout", str(d / "grid12.ttl")], capture_output=True, text=True)
 check("render with a 12-column layout rejects 6/7 (13 > 12)", r.returncode != 0 and "grid has 12" in r.stderr, r.stderr[-250:])
+
+
+# ---- PNG: bare=all removes only the column card; the figure keeps its frame (v0.9.3) ---------------------------------
+from PIL import Image
+
+
+def png_of(kind, body, head):
+    d = Path(tempfile.mkdtemp())
+    (d / "t.md").write_text(f"## h\n\n````{head}\n- 가상 항목\n|||\n```diagram {kind}\n{body}```\n````\n", encoding="utf-8")
+    r = subprocess.run([PY, str(SK / "scripts" / "render_md.py"), "-i", str(d / "t.md"), "-o", str(d / "o.pdf"), "--layout", "slide",
+                        "--export-png-dir", str(d / "png"), "--png-dpi", "144"], capture_output=True, text=True)
+    if r.returncode != 0:
+        return None, r.stderr
+    return Image.open(sorted((d / "png").glob("*.png"))[-1]).convert("L"), ""
+
+
+def right_cell_box(im):
+    """Bounding box of non-white pixels in the right 60% of the slide body (the right cell), headline band excluded."""
+    W, H = im.size
+    px = im.load()
+    xs, ys = [], []
+    for y in range(int(H * 0.2), int(H * 0.9)):
+        for x in range(int(W * 0.4), W - 4, 2):
+            if px[x, y] < 252:
+                xs.append(x)
+                ys.append(y)
+    return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+
+
+def has_frame(im, box):
+    """A frame = a long, continuous, non-white top edge line spanning most of the figure width, and a tinted interior."""
+    x0, y0, x1, y1 = box
+    px = im.load()
+    top = sum(1 for x in range(x0, x1) if px[x, y0 + 1] < 252 or px[x, y0] < 252)
+    return top >= 0.8 * (x1 - x0)
+
+
+for kind, body in (("tree", TREE), ("process", PROC), ("matrix", MATRIX), ("architecture", ARCH)):
+    kept, e1 = png_of(kind, body, "columns 2 4/6 bare=all")
+    none, e2 = png_of(kind, body, "columns 2 4/6 bare=all frame=none")
+    check(f"{kind}: renders with bare=all and with frame=none", kept is not None and none is not None, e1 + e2)
+    if kept is None or none is None:
+        continue
+    bk, bn = right_cell_box(kept), right_cell_box(none)
+    check(f"{kind}: bare=all keeps the figure frame (grey rounded panel edge)", bk is not None and has_frame(kept, bk))
+    check(f"{kind}: frame=none removes it", bn is not None and not has_frame(none, bn))
+    check(f"{kind}: bare=all draws no column card (left cell empty background)", min(kept.getpixel((int(kept.size[0] * 0.30), int(kept.size[1] * 0.5))), 255) >= 250)
+    W, H = kept.size
+    check(f"{kind}: framed figure stays inside the slide body (no crop)", bk[3] < H * 0.93 and bk[2] <= W - 90 and bk[0] >= W * 0.4 - 4, str(bk))
+
+# ---- height fit includes the frame: framed figure (DiagramFlowable / SvgFlowable) fits its cell ---------------------
+for kind, body in (("tree", TREE), ("process", PROC), ("matrix", MATRIX), ("architecture", ARCH)):
+    st = geometry(kind, body, "columns 2 4/6 bare=all")
+    ok = bool(st)
+    for sw, sh, kids in st:
+        for ch in kids:
+            if isinstance(ch, (rm.SvgFlowable, rm.DiagramFlowable)):
+                ok = ok and ch.width <= sw + 0.5 and ch.height <= sh + 0.5
+    check(f"{kind}: frame included, figure fits its cell with bare=all (default frame kept)", ok)
+
+
+
+# ---- 16:9 matrix height limit 340pt (v0.9.3): boundary, text scale basis -----------------------------------------------------
+def matrix_tall(wrapped, rows=10):
+    b = "cols: 가 | 나 | 다 | 라 | 마 | 바\nvalues: OK=바로 처리 @green | CHK=조건 확인 @amber | AGT=담당자 연결 @violet\n"
+    b += "".join(f"row: R{i} | 항목 {i} | item.n{i}\n" for i in range(1, rows + 1))
+    return b + "".join(f"- R{i} | 1 | OK, CHK, AGT\n" for i in range(1, wrapped + 1))
+
+
+def svg_height(body, width=560.0, presentation=True, orientation="portrait"):
+    svg, _ = sd.build_svg_diagram("matrix", body, width, pal, presentation, orientation)
+    return float(re.search(r'<svg[^>]* height="([\d.]+)', svg).group(1))
+
+
+check("matrix on a slide: rows that took 303-337pt are accepted now (9 wrapped rows)", 330 < svg_height(matrix_tall(9)) <= 340, str(svg_height(matrix_tall(9))))
+try:
+    svg_height(matrix_tall(10))
+    check("matrix on a slide: above 340pt is still rejected with the existing message", False, "no error")
+except sd.SvgDiagramError as exc:
+    check("matrix on a slide: above 340pt is still rejected with the existing message", "pt tall" in str(exc) and "340pt" in str(exc) and "fewer rows" in str(exc), str(exc))
+for orient, lim in (("portrait", 640.0), ("landscape", 420.0)):
+    check(f"matrix limit unchanged outside slides ({orient} {lim:.0f}pt)", sd.MATRIX_LIMITS["document" if orient == "portrait" else "landscape"]["max_h"] == lim)
+check("matrix slide limits: 340pt, rows 2-10, columns 2-6", sd.MATRIX_LIMITS["presentation"] == {"rows": (2, 10), "cols": (2, 6), "max_h": 340.0})
+
+
+def svg_scale(body_md, head=None):
+    """Render a slide in-process and return the text scale of every svg figure: 1.0 = nominal slide text size."""
+    d = Path(tempfile.mkdtemp())
+    inner = f"````{head}\n- 가상\n|||\n```diagram matrix\n{body_md}```\n````\n" if head else f"```diagram matrix\n{body_md}```\n"
+    (d / "t.md").write_text(f"## h\n\n{inner}", encoding="utf-8")
+    seen = []
+    orig = rm.SvgFlowable.__init__
+
+    def init(self, drawing, w, h, *a, **k):
+        seen.append((w, drawing.width))
+        return orig(self, drawing, w, h, *a, **k)
+    rm.SvgFlowable.__init__ = init
+    saved = sys.argv
+    sys.argv = ["render_md.py", "-i", str(d / "t.md"), "-o", str(d / "o.pdf"), "--layout", "slide"]
+    try:
+        rm.main()
+    finally:
+        rm.SvgFlowable.__init__ = orig
+        sys.argv = saved
+    return [w / dw * 0.75 for w, dw in seen]  # svglib reads px as 0.75pt: a drawing drawn at 1pt/unit has w/dw = 1/0.75
+
+
+MIN_SCALE = 0.90  # basis: slide matrix text is 6.2pt x 1.45 = 9.0pt label; 90% = 8.1pt (16.2px on 1920x1080), chips 7.7pt
+for label, head in (("plain slide", None), ("4/6 cell bare=all", "columns 2 4/6 bare=all")):
+    sc = svg_scale(matrix_tall(9), head)
+    check(f"matrix 9 wrapped rows ({label}): text keeps >= {MIN_SCALE:.0%} of the nominal size", bool(sc) and min(sc) >= MIN_SCALE, str(sc))
+sc = svg_scale(matrix_tall(0))
+check("matrix that already fit (<= 280pt) is drawn at exactly nominal size, as before", bool(sc) and abs(sc[0] - 1.0) < 1e-3, str(sc))
+
+
+
+# ---- 16:9 architecture node text (v0.9.3): title wraps to 2 lines, subtitle up to 3, box grows; A4 unchanged ----------------------
+def arch(title, body, cols=4, rows=2):
+    n = [f"- {title} | {body} | 2,1"] + [f"- 노드 {i} | 본문 | {i % cols + 1},{i // cols + 1}" for i in range(cols * rows) if (i % cols + 1, i // cols + 1) != (2, 1)]
+    return "eyebrow: 가상\n" + "\n".join(n) + "\n"
+
+
+def arch_svg(body, width, presentation=True):
+    return sd.build_svg_diagram("architecture", body, width, pal, presentation)[0]
+
+
+def arch_err(body, width, presentation=True):
+    try:
+        arch_svg(body, width, presentation)
+    except sd.SvgDiagramError as exc:
+        return str(exc)
+    return None
+
+
+LONG_T = "의도·화행·감정·주제 판단"
+LONG_B = "발화마다 의도, 화행, 감정, 주제를 한 번에 판단합니다"
+base_h = float(re.search(r'<svg[^>]* height="([\d.]+)', arch_svg(arch("판단", "짧은 본문"), 700.0)).group(1))
+for width in (700.0, 830.0):
+    e = arch_err(arch(LONG_T, LONG_B), width)
+    check(f"slide architecture: 4-word title + long subtitle is accepted at {width:.0f}pt", e is None, str(e))
+svg_long = arch_svg(arch(LONG_T, LONG_B), 700.0)
+h_long = float(re.search(r'<svg[^>]* height="([\d.]+)', svg_long).group(1))
+check("slide architecture: node boxes grew (taller than the 2-line box), nothing is dropped", h_long > base_h and "의도" in svg_long and "판단합니다" in svg_long or "한 번에" in svg_long, f"{base_h} -> {h_long}")
+# every text baseline stays inside its box: parse node rects and text y positions
+rects = [(float(a), float(b), float(c), float(d)) for a, b, c, d in re.findall(r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="3" fill="#FFFFFF"', svg_long)]
+texts = [(float(x), float(y)) for x, y in re.findall(r'<text x="([\d.]+)" y="([\d.]+)"', svg_long)]
+inside = all(any(rx <= tx <= rx + rw and ry <= ty <= ry + rh for rx, ry, rw, rh in rects) for tx, ty in texts if any(rx <= tx <= rx + rw for rx, ry, rw, rh in rects))
+check("slide architecture: all node text baselines are inside a node box (no overflow)", bool(rects) and inside)
+check("slide architecture: all node boxes have the same height (no overlap between rows)", len({round(r[3], 2) for r in rects}) == 1, str({round(r[3], 2) for r in rects}))
+e = arch_err(arch("판단", "하나 둘 셋 넷 다섯 여섯 일곱 여덟 아홉 열 열하나 열둘 열셋 열넷 열다섯 열여섯 열일곱 열여덟"), 700.0)
+check("slide architecture: a subtitle needing 4+ lines is still rejected (clear error)", e is not None and "needs more than 3 lines" in e, str(e))
+e = arch_err(arch("가나다라마바사아자차카타파하가나다라마바사아자차카타파하 " * 3, "본문"), 700.0)
+check("slide architecture: a title needing 3+ lines is rejected (clear error)", e is not None and ("more than 2 lines" in e or "does not fit" in e), str(e))
+e = arch_err(arch(LONG_T, LONG_B, 4, 4), 700.0)
+check("slide architecture: expanded boxes in 4 rows exceed the slide height and are rejected", e is not None and "pt tall" in e and "350pt" in e, str(e))
+e = arch_err(arch("판단", "짧은 본문", 4, 4), 700.0)
+check("slide architecture: 4 rows of ordinary nodes are not affected by the expansion guard", e is None, str(e))
+# A4 / landscape unchanged: the old limits and messages
+e = arch_err(arch(LONG_T, "짧은 본문"), 300.0, presentation=False)
+check("A4 architecture: title is still one line only (same message)", e is not None and "does not fit its box" in e, str(e))
+e = arch_err(arch("판단", LONG_B + ", 그리고 더 길게 이어서 쓰는 설명이 계속됩니다"), 400.0, presentation=False)
+check("A4 architecture: subtitle still limited to 2 lines (same message)", e is not None and "needs more than 2 lines" in e, str(e))
+check("A4 architecture: 3 lines are not allowed, slide allows them (constants)", sd.ARCH_SLIDE_BODY_LINES == 3 and sd.ARCH_SLIDE_TITLE_LINES == 2)
+
 sys.exit(1 if fails else 0)

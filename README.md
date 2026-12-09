@@ -154,7 +154,7 @@ subtitle: 2099년 4분기 · 가상 데이터
 | 이렇게 쓰면 | 이렇게 나옵니다 |
 |---|---|
 | ```` ```diagram steps ```` 등 | 벡터 다이어그램 13종: 기본 5종 `steps`(단계 흐름), `boundary`(경계·영역), `pipeline`(처리 파이프라인), `layers`(계층 구조), `cycle`(순환 구조)과 확장 8종 `timeline`, `gantt`, `quadrant`, `compare`, `tree`, `funnel`, `pyramid`, `venn` |
-| ```` ```columns 2 ```` / ```` ```columns 3 ```` | 2단·3단 카드. 칸은 `\|\|\|`로 나눕니다. 슬라이드에서는 `columns 2 4/6`(10칼럼 그리드의 4칸+6칸) 또는 `columns 2 2:3`으로 폭을 정하고, `bare`/`bare=all`로 칸 박스를 없앱니다(그림은 크롭 없이 칸 높이에 맞춰 커집니다) |
+| ```` ```columns 2 ```` / ```` ```columns 3 ```` | 2단·3단 카드. 칸은 `\|\|\|`로 나눕니다. 슬라이드에서는 `columns 2 4/6`(10칼럼 그리드의 4칸+6칸) 또는 `columns 2 2:3`으로 폭을 정하고, `bare`/`bare=all`로 칸 테두리·배경(칼럼 박스)만 없앱니다. 그림의 회색 프레임은 A4처럼 그대로이고, 프레임까지 없애려면 `frame=none`을 더합니다(그림은 크롭 없이 칸 높이에 맞춰 커집니다) |
 | ```` ```grid 2x2 ```` | 4분할 카드 |
 | ```` ```metrics ```` | 큰 숫자로 보여 주는 핵심 지표 3칸 |
 | `> [!decision] 제목` | 남색 결정문 배지 |
@@ -258,7 +258,7 @@ center: 지속 자산화
 - `sample-landscape-matrix.md`: A4 가로 1쪽 `matrix` 문서 (가상 요청 유형 12행 × 주문 단계 5열, 값별 색 칩·참조 표기·범례, [샘플 PDF](docs/samples/sample-landscape-matrix-a4.pdf))
 - `sample-concepts.md` + `sample-concepts.ttl`: A4 1쪽, 개념 TTL을 `concepts:`로 가리켜 `~이름` 노드에 라벨과 색 지정
 - `sample-architecture-schema.md`: A4 2쪽 구조도(`architecture`)·스키마(`schema`) 예시와 `~종류` 표식 범례
-- `sample-columns-grid.md`: 슬라이드 `columns 2 4/6 bare=all`(10칼럼 그리드, 박스 없음, 칸 높이에 맞춘 그림) 가상 샘플 5장
+- `sample-columns-grid.md`: 슬라이드 `columns 2 4/6 bare=all`(10칼럼 그리드, 칼럼 박스 없음·그림 프레임 유지, 칸 높이에 맞춘 그림) 가상 샘플 5장과 `frame=none`·긴 노드 글 샘플
 - `sample-diagrams-extended.md`: 확장 네이티브 다이어그램 8종(`timeline`·`gantt`·`quadrant`·`compare`·`tree`·`funnel`·`pyramid`·`venn`), A4 4쪽과 16:9 9장
 
 ## 디자인 원칙
