@@ -17,6 +17,14 @@ rd:SlideLayout a rd:Layout ;
     rd:headerMm "8.5"^^xsd:decimal ;
     rd:footerMm "9"^^xsd:decimal ;
 
+    # Editorial column grid for `columns` blocks (px on a 1920-wide reference canvas; all four are optional, these are the defaults).
+    # 1920 - 2 x 96 margin = 1728px = 10 columns x 144px + 9 gaps x 32px. `columns 4/6` = 4 columns + gap + 6 columns = 672 + 32 + 1024px.
+    # The grid spans the slide's content width, so px values scale to the page; the page margins above are unchanged.
+    rd:gridReferenceWidthPx "1920"^^xsd:decimal ;
+    rd:gridMarginPx "96"^^xsd:decimal ;
+    rd:gridColumns "10"^^xsd:integer ;
+    rd:gridGapPx "32"^^xsd:decimal ;
+
     # Fixed slide spacing (points)
     rd:accentInset "10"^^xsd:decimal ;
     rd:columnGap "14"^^xsd:decimal ;

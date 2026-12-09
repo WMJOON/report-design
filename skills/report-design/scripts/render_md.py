@@ -312,7 +312,10 @@ class FlowableStack(Flowable):
                 child.drawOn(c, pad, pad)
                 break
             cursor -= child.getSpaceBefore() + ch
-            child.drawOn(c, pad, cursor)
+            cx = pad
+            if getattr(child, "_rd_center", False) and getattr(child, "width", 0) and child.width < self.width - 2 * pad:
+                cx = pad + (self.width - 2 * pad - child.width) / 2.0
+            child.drawOn(c, cx, cursor)
             cursor -= child.getSpaceAfter()
         c.restoreState()
 
@@ -679,7 +682,7 @@ def parse_markdown(md_text, mode):
                 i += 1
             content = "\n".join(fence_lines)
             dm = re.match(rf"^diagram\s+({'|'.join(sorted(DIAGRAM_VARIANTS | SVG_DIAGRAM_VARIANTS))})\b", info, re.I)
-            cm = re.match(r"^columns\s+([23])\b", info, re.I)
+            cm = re.match(r"^columns\s+([23])\b(.*)$", info, re.I)
             gm = re.match(r"^grid\s+2x2\b", info, re.I)
             if dm and dm.group(1).lower() in SVG_DIAGRAM_VARIANTS:
                 blocks.append({"kind": "svgdiagram", "variant": dm.group(1).lower(), "content": content})
@@ -687,7 +690,8 @@ def parse_markdown(md_text, mode):
                 blocks.append({"kind": "diagram", "data": parse_diagram_block(dm.group(1).lower(), content, mode)})
             elif cm:
                 cols = [c.strip() for c in re.split(r"^\s*\|\|\|\s*$", content, flags=re.M) if c.strip()]
-                blocks.append({"kind": "columns", "ncols": int(cm.group(1)), "cells": cols})
+                ratio, bare = _parse_column_options(cm.group(2), int(cm.group(1)))
+                blocks.append({"kind": "columns", "ncols": int(cm.group(1)), "ratio": ratio, "bare": bare, "cells": cols})
             elif gm:
                 cells = [c.strip() for c in re.split(r"^\s*\|\|\|\s*$", content, flags=re.M) if c.strip()]
                 blocks.append({"kind": "grid2x2", "cells": cells[:4]})
@@ -1032,6 +1036,85 @@ def _leading_blank_spans(rows):
 TABLE_ALIGN = False
 ALLOW_BLANK_PAGES = False
 ALIGN_TOLERANCE = 0.12  # max per-column width-share gap for tables to count as alike
+
+
+def _parse_column_options(rest, ncols):
+    """Options after `columns N`, in any order:
+      4/6              grid columns per cell (layout grid, default 10 columns); 2:3 or 35:65 = ratio snapped to the nearest grid columns
+      bare             cells holding a diagram or image lose their card/panel (text cells keep theirs)
+      bare=all         every cell loses its card/panel
+      bare=1 / bare=1,2   only the listed cells (1-based) lose it
+    Other words are ignored as before v0.9.2. Returns (spec or None, bare) where spec is ("spans"|"ratio", numbers) and
+    bare is None, "figures", "all" or a set of cell numbers."""
+    ratio, bare = None, None
+    for tok in rest.split():
+        low = tok.lower()
+        if low == "bare":
+            bare = "figures"
+        elif low.startswith("bare="):
+            val = low[5:]
+            if val == "all":
+                bare = "all"
+            elif re.fullmatch(r"\d(?:,\d)*", val) and all(1 <= int(n) <= ncols for n in val.split(",")):
+                bare = {int(n) for n in val.split(",")}
+            else:
+                raise ValueError(f"columns {ncols} {tok}: use bare, bare=all, or bare=<cell numbers 1-{ncols}> like bare=1,2")
+        elif re.fullmatch(r"[\d:./]+", tok):
+            ratio = _parse_column_ratio(tok, ncols)
+    return ratio, bare
+
+
+def _parse_column_ratio(token, ncols):
+    """`4/6` -> ("spans", [4, 6]) (grid columns used per cell); `2:3` or `35:65` -> ("ratio", [2.0, 3.0]) (snapped to the nearest
+    grid columns later, see _resolve_column_spans). Only the form is checked here: the grid size comes from the layout."""
+    if "/" in token and ":" in token:
+        raise ValueError(f"columns {ncols} {token}: use 'a/b' (grid columns) or 'a:b' (ratio), not both")
+    if "/" in token:
+        try:
+            spans = [int(p) for p in token.split("/")]
+        except ValueError:
+            raise ValueError(f"columns {ncols} {token}: grid columns must be whole numbers joined by '/' (example: 4/6)") from None
+        kind, nums = "spans", spans
+    else:
+        try:
+            nums = [float(p) for p in token.split(":")]
+        except ValueError:
+            raise ValueError(f"columns {ncols} {token}: ratio must be numbers joined by ':' (example: 2:3)") from None
+        kind = "ratio"
+    if len(nums) != ncols:
+        raise ValueError(f"columns {ncols} {token}: needs {ncols} numbers (found {len(nums)}), example: "
+                         + (("4/6" if kind == "spans" else "2:3") if ncols == 2 else ("3/4/3" if kind == "spans" else "3:4:3")))
+    return kind, nums
+
+
+def _resolve_column_spans(spec, n_grid):
+    """(kind, numbers) -> grid columns per cell. `a/b` is taken as written (each >= 1, total <= n_grid, so 4/6 on a 10-column grid
+    uses all of it and 3/4 leaves the right 3 columns empty). `a:b` is scaled to the whole grid and snapped to whole columns
+    (largest remainder, ties to the earlier cell), so 2:3 -> 4/6 and 35:65 -> 4/6 on 10 columns; a cell that would get 0 columns is an error."""
+    kind, nums = spec
+    label = "/".join(f"{n:g}" for n in nums) if kind == "spans" else ":".join(f"{n:g}" for n in nums)
+    if any(n <= 0 for n in nums):
+        raise ValueError(f"columns {label}: every cell needs more than 0 {'grid columns' if kind == 'spans' else 'share'}")
+    if kind == "spans":
+        if sum(nums) > n_grid:
+            raise ValueError(f"columns {label}: uses {sum(nums)} grid columns but the layout grid has {n_grid}")
+        return list(nums)
+    total = float(sum(nums))
+    exact = [n / total * n_grid for n in nums]
+    spans = [int(e) for e in exact]
+    for i in sorted(range(len(nums)), key=lambda i: (-(exact[i] - spans[i]), i))[: n_grid - sum(spans)]:
+        spans[i] += 1
+    if min(spans) < 1:
+        raise ValueError(f"columns {label}: a cell would get 0 of the {n_grid} grid columns; use a less lopsided ratio")
+    return spans
+
+
+def _grid_widths(spans, grid, content_width):
+    """(cell widths, gap) in pt. The grid spans the content width: column = column_px * s, gap = gap_px * s, s = content_width / grid width."""
+    grid_w_px = grid["reference_width_px"] - 2 * grid["margin_px"]
+    k = content_width / grid_w_px
+    col, gap = grid["column_px"] * k, grid["gap_px"] * k
+    return [n * col + (n - 1) * gap for n in spans], gap
 
 
 def _header_key(columns):
@@ -1506,7 +1589,10 @@ class SvgFlowable(Flowable):
         self.canv.restoreState()
 
 
-def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=None):
+def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=None,
+                        bare_diagrams=False, fig_max_h=None):
+    """bare_diagrams / fig_max_h are set only for `columns` cells that asked for a ratio or `bare` (v0.9.2):
+    diagrams lose their panel frame, and figures may grow up to fig_max_h (the slide body height) instead of 0.78 of the frame."""
     c = tokens["color"]
     presentation = mode == "slide"
     gap = tokens["spacing"]["row_gap"]
@@ -1525,10 +1611,11 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             story.append(Paragraph(inline_md(meta["subtitle"]), style["subtitle"]))
         story.append(Spacer(1, gap * 0.6))
 
-    def _build_cell(cell_md, cell_w, boxed=False, pad=12.0, top_rule=None):
+    def _build_cell(cell_md, cell_w, boxed=False, pad=12.0, top_rule=None, bare=False, fig_h=None):
         _, cblocks = parse_markdown(cell_md, mode)
         inner_w = cell_w - (2 * pad if boxed else 0.0)
-        raw_flows = blocks_to_flowables({}, cblocks, tokens, style, inner_w, frame_height, mode, base_dir=base_dir)
+        raw_flows = blocks_to_flowables({}, cblocks, tokens, style, inner_w, frame_height, mode, base_dir=base_dir,
+                                        bare_diagrams=bare, fig_max_h=fig_h)
         flat = []
         for f in raw_flows:
             if isinstance(f, KeepTogether):
@@ -1546,6 +1633,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
         _align_section_tables(blocks, content_width)
     slide_index = 1
     prev = None
+    slide_header_h = 0.0
     for blk in blocks:
         kind = blk["kind"]
         # Lead: the paragraph directly under a slide headline.
@@ -1567,7 +1655,9 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
         if kind == "heading":
             if presentation:
                 if blk["level"] in {1, 2}:
-                    story.append(SlideHeaderFlowable(blk.get("eyebrow"), blk["text"], style))
+                    hdr = SlideHeaderFlowable(blk.get("eyebrow"), blk["text"], style)
+                    story.append(hdr)
+                    slide_header_h = hdr.wrap(content_width, frame_height)[1]
                 else:
                     h_flow = []
                     if blk.get("eyebrow"):
@@ -1742,7 +1832,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             if ddata.get("title"):
                 sub_key = "subhead" if presentation else "h3"
                 items.append(Paragraph(inline_md(ddata["title"]), style[sub_key]))
-            items.append(DiagramFlowable(ddata, tokens, presentation=presentation))
+            items.append(DiagramFlowable(ddata, tokens, presentation=presentation, bare=bare_diagrams))
             fig = KeepTogether(items)
             fig._rd_fig = True
             story.append(fig)
@@ -1752,22 +1842,50 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
         if kind == "svgdiagram":
             # architecture / schema: drawn as SVG in points at the content width, then embedded as vector.
             import tempfile
-            svg_text, caption = build_svg_diagram(blk["variant"], blk["content"], content_width,
-                                                  dict(tokens["diagram_palette"], viz=tokens.get("viz_palette", {}), concepts=tokens.get("concepts")),
-                                                  presentation=presentation, orientation=tokens.get("orientation", "portrait"))
-            with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as tf:
-                tf.write(svg_text)
-                svg_path = Path(tf.name)
-            try:
-                drawing = _load_svg_drawing(svg_path)
-            finally:
-                svg_path.unlink(missing_ok=True)
+            pal = dict(tokens["diagram_palette"], viz=tokens.get("viz_palette", {}), concepts=tokens.get("concepts"))
+            orient = tokens.get("orientation", "portrait")
+
+            def _load(width_pt):
+                text, cap = build_svg_diagram(blk["variant"], blk["content"], width_pt, pal, presentation=presentation,
+                                              orientation=orient, bare=bare_diagrams,
+                                              fit_h=(max_h - 34.0) if fig_max_h else None)
+                with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as tf:
+                    tf.write(text)
+                    path = Path(tf.name)
+                try:
+                    return _load_svg_drawing(path), cap
+                finally:
+                    path.unlink(missing_ok=True)
+
             max_h = (frame_height * 0.78) if presentation else (frame_height * 0.9)
+            if fig_max_h:
+                max_h = fig_max_h
+            drawing, caption = _load(content_width)
             if presentation and caption and blk["variant"] in ("process", "matrix"):
                 max_h -= 34.0  # a lane x step grid is tall: leave room for the caption line under it
+            if fig_max_h:
+                # height-fit (v0.9.2): lay the figure out on a narrower canvas, then scale it up uniformly, so its text grows with it.
+                # The largest factor whose scaled height still fits the cell wins (capped at 1.5x); a layout that no longer
+                # fits its own text at that width is skipped. Text never gets smaller than the k=1 layout.
+                best = None
+                k = 1.5
+                while k > 1.001:
+                    try:
+                        d2, c2 = _load(content_width / k)
+                    except Exception:  # noqa: BLE001 - too narrow for its text: try a smaller factor
+                        k -= 0.1
+                        continue
+                    if d2.height * (content_width / d2.width) <= max_h:
+                        best = (d2, c2)
+                        break
+                    k -= 0.1
+                if best is not None:
+                    drawing, caption = best
             # svglib reads unitless SVG sizes as px (x0.75); scale back so 1 SVG unit = 1pt at the text width.
             scale = min(content_width / drawing.width, max_h / drawing.height)
-            items = [SvgFlowable(drawing, drawing.width * scale, drawing.height * scale)]
+            svg_fl = SvgFlowable(drawing, drawing.width * scale, drawing.height * scale)
+            svg_fl._rd_center = bare_diagrams  # a bare figure has no frame to anchor against: centre it in its cell
+            items = [svg_fl]
             if caption:
                 items.append(Spacer(1, 4))
                 items.append(Paragraph(inline_md(caption), style["metric_caption"]))
@@ -1782,14 +1900,32 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             cells = blk["cells"][:ncols]
             eff_gap = max(col_gap, 30.0) if presentation else max(col_gap, 16.0)
             usable = content_width - eff_gap * (len(cells) - 1)
-            cw = usable / len(cells)
+            ratio = blk.get("ratio")
+            if ratio is not None:
+                if len(cells) != len(ratio[1]):
+                    raise ValueError(f"columns {blk['ncols']}: found {len(cells)} cells separated by '|||' but the ratio has {len(ratio[1])} numbers")
+                spans = _resolve_column_spans(ratio, tokens["grid"]["columns"])
+                cws, eff_gap = _grid_widths(spans, tokens["grid"], content_width)
+            else:
+                cws = [usable / len(cells)] * len(cells)
             pad = 16.0 if presentation else 10.0
             stacks = []
-            for cell_md in cells:
+            bare = blk.get("bare")
+            new_opts = ratio is not None or bare is not None
+            fig_h = max(frame_height - slide_header_h - 16.0, 0.0) if (new_opts and presentation and slide_header_h) else None
+            for cw_i, cell_md in zip(cws, cells):
                 has_diag = "```diagram" in cell_md or "````diagram" in cell_md
-                stacks.append(_build_cell(cell_md, cw, boxed=not has_diag, pad=pad, top_rule=c["primary"] if not has_diag else None))
+                has_fig = has_diag or bool(re.search(r"!\[[^\]]*\]\(", cell_md))
+                # `bare`: figure cells drop their card; `bare=all` / `bare=1,2` choose cells explicitly (text cells too)
+                cell_no = len(stacks) + 1
+                unboxed = (bare == "all") or (isinstance(bare, set) and cell_no in bare) or (bare == "figures" and has_fig)
+                if unboxed:
+                    stacks.append(_build_cell(cell_md, cw_i, boxed=False, pad=0.0, top_rule=None, bare=has_fig, fig_h=fig_h if has_fig else None))
+                else:
+                    stacks.append(_build_cell(cell_md, cw_i, boxed=not has_diag, pad=pad, top_rule=c["primary"] if not has_diag else None,
+                                              bare=False, fig_h=fig_h if has_fig else None))
             # Equalize card heights across columns
-            max_h = max(st.wrap(cw, frame_height)[1] for st in stacks)
+            max_h = max(st.wrap(cw_i, frame_height)[1] for st, cw_i in zip(stacks, cws))
             for st in stacks:
                 st.min_height = max_h
                 for child in st.children:
@@ -1802,7 +1938,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                     row_cells.append("")
                     row_widths.append(eff_gap)
                 row_cells.append(st)
-                row_widths.append(cw)
+                row_widths.append(cws[s_idx])
             grid = Table([row_cells], colWidths=row_widths, hAlign="LEFT")
             grid._rd_stacks = [stacks]
             grid.setStyle(TableStyle([
@@ -1854,6 +1990,8 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 raise FileNotFoundError(f"Markdown image not found: {img_path}")
             max_w = content_width
             max_h = (frame_height * 0.72) if presentation else (frame_height * 0.65)
+            if fig_max_h:
+                max_h = fig_max_h
             if img_path.suffix.lower() == ".svg":
                 # SVG stays vector: svglib reads it, and it is scaled uniformly to the same max box as PNG.
                 drawing = _load_svg_drawing(img_path)

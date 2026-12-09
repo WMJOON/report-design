@@ -1039,12 +1039,13 @@ def build_schema(data, width, palette, sizes):
 # --------------------------------------------------------------------------------------
 PROCESS_LIMITS = {  # (min, max) per layout
     "document": {"lanes": (2, 5), "steps": (3, 6), "data": 5},
-    "presentation": {"lanes": (2, 3), "steps": (3, 8), "data": 5},
+    "presentation": {"lanes": (2, 4), "steps": (3, 8), "data": 5},
     # A4 landscape: ~1.5x the width of portrait but a shorter page -> more steps, one more lane than slides
     "landscape": {"lanes": (2, 4), "steps": (3, 10), "data": 5},
 }
 _PROC_KEY = re.compile(r"^[A-Za-z0-9]{1,4}$")
 PROCESS_SLIDE_SCALE = 1.0
+PROCESS_SLIDE_4LANE_PAD = 4.0  # vertical padding per lane on 16:9 when there are 4 lanes (3 or fewer keep 10)
 DATA_CHIP_COLORS = ("blue", "green", "amber", "rose", "violet")  # visualization palette names, by declaration order
 
 
@@ -1471,7 +1472,8 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
 
     node_hs = {id(nd): card_h(nd) for nd in nodes}
     node_h = max(node_hs.values())  # the lane is as tall as its tallest card; shorter cards are centred in it
-    lane_h = node_h + 10.0
+    # 16:9 with 4 lanes: tighter lane padding so the grid keeps its text size when it is fitted to the slide height
+    lane_h = node_h + (PROCESS_SLIDE_4LANE_PAD if presentation and nl >= 4 else 10.0)
     y0 = top + head_h
     ybot = y0 + nl * lane_h
     # lane bands, dividers, label column
@@ -1658,7 +1660,7 @@ MATRIX_LIMITS = {  # (min, max) rows / cols per layout and the tallest drawing t
     # would get smaller than the body typography, so the render stops instead
     "document": {"rows": (2, 16), "cols": (2, 4), "max_h": 640.0},
     "landscape": {"rows": (2, 12), "cols": (2, 6), "max_h": 420.0},
-    "presentation": {"rows": (2, 8), "cols": (2, 5), "max_h": 280.0},  # 0.78 frame minus a caption line
+    "presentation": {"rows": (2, 10), "cols": (2, 6), "max_h": 280.0},  # 0.78 frame minus a caption line
 }
 MATRIX_MAX_CHIPS = 3  # chips in one cell
 MATRIX_MAX_VALUES = MAX_KINDS  # same distinguishability limit as kinds
@@ -1820,7 +1822,7 @@ def _matrix_colors(values, p):
     return {c: (f, l) for c, f, l in out}
 
 
-def build_matrix(data, width, palette, sizes, presentation=False, orientation="portrait"):
+def build_matrix(data, width, palette, sizes, presentation=False, orientation="portrait", fit_h=None):
     _validate_matrix(data, presentation, orientation)
     key = "presentation" if presentation else ("landscape" if orientation == "landscape" else "document")
     svg = _Svg(width, palette, sizes)
@@ -1976,16 +1978,25 @@ def build_matrix(data, width, palette, sizes, presentation=False, orientation="p
         svg.text(pad, end + size + 1.0, "칸 오른쪽 아래 작은 글자는 참조 표기입니다. 빈 칸은 해당 없음입니다.", size, p["soft"])
         end += size + 5.0
     total = end + 2.0 + 8.0
-    if total > MATRIX_LIMITS[key]["max_h"]:
+    limit = max(MATRIX_LIMITS[key]["max_h"], fit_h or 0.0)  # a slide column that fills the slide body may be taller
+    if total > limit:
         raise SvgDiagramError(f"diagram(matrix): the matrix is {total:.1f}pt tall; "
                               f"{ {'presentation': '16:9', 'landscape': 'A4 landscape', 'document': 'A4'}[key]} fits "
-                              f"{MATRIX_LIMITS[key]['max_h']:.0f}pt at full size. Use fewer rows, fewer values per cell "
+                              f"{limit:.0f}pt at full size. Use fewer rows, fewer values per cell "
                               f"or shorter value labels")
     return _finish(svg, data.get("eyebrow"), end + 2.0)
 
 
-def build_svg_diagram(variant, body, width, palette, presentation=False, orientation="portrait"):
-    """Parse the fenced block body and return (svg_text, caption)."""
+def build_svg_diagram(variant, body, width, palette, presentation=False, orientation="portrait", bare=False, fit_h=None):
+    """Parse the fenced block body and return (svg_text, caption). bare=True drops the panel frame (fill and border).
+    fit_h (pt): the height a figure may take at full size when it sits in a slide column that fills the slide body (matrix guard)."""
+    svg_text, caption = _build_svg_diagram(variant, body, width, palette, presentation, orientation, fit_h)
+    if bare:
+        svg_text = re.sub(r'<rect x="0\.4" y="0\.4" [^>]*/>', "", svg_text, count=1)
+    return svg_text, caption
+
+
+def _build_svg_diagram(variant, body, width, palette, presentation=False, orientation="portrait", fit_h=None):
     sizes = {k: v * (SLIDE_SCALE if presentation else 1.0) for k, v in DOC_SIZES.items()}
     if variant == "architecture":
         data = parse_architecture(body)
@@ -2002,5 +2013,5 @@ def build_svg_diagram(variant, body, width, palette, presentation=False, orienta
         if presentation:  # like process: a dense grid keeps document-size text on slides
             sizes = {k: v * PROCESS_SLIDE_SCALE for k, v in DOC_SIZES.items()}
         data = parse_matrix(body)
-        return build_matrix(data, width, palette, sizes, presentation, orientation), data.get("caption", "")
+        return build_matrix(data, width, palette, sizes, presentation, orientation, fit_h), data.get("caption", "")
     raise SvgDiagramError(f"unsupported svg diagram variant '{variant}'")

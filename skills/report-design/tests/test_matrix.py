@@ -89,7 +89,12 @@ expect_ok("16 rows, A4", rows_block(16))
 expect_err("17 rows over A4 limit", rows_block(17), "17 rows; A4 allows 2-16")
 expect_ok("12 rows, A4 landscape", rows_block(12), "landscape")
 expect_err("13 rows over A4 landscape limit", rows_block(13), "13 rows; A4 landscape allows 2-12", "landscape")
-expect_err("9 rows over 16:9 limit", rows_block(9), "9 rows; 16:9 allows 2-8", "slide")
+expect_ok("8 rows, 16:9 (old limit)", rows_block(8), "slide")
+expect_ok("10 rows, 16:9 (v0.9.2 limit)", rows_block(10), "slide")
+expect_err("11 rows over 16:9 limit", rows_block(11), "11 rows; 16:9 allows 2-10", "slide")
+SIX = "cols: 가 | 나 | 다 | 라 | 마 | 바"
+expect_ok("10 rows x 6 columns, 16:9", rows_block(10).replace("cols: 가 | 나 | 다", SIX), "slide")
+expect_err("7 cols over 16:9 limit", rows_block(4).replace("cols: 가 | 나 | 다", SIX + " | 사"), "7 columns; 16:9 allows 2-6", "slide")
 expect_err("5 cols over A4 limit", OK.replace("cols: 입금 확인 | 포장 | 출고", "cols: 가 | 나 | 다 | 라 | 마"), "5 columns; A4 allows 2-4")
 expect_err("7 cols over A4 landscape limit", OK.replace("cols: 입금 확인 | 포장 | 출고", "cols: 가 | 나 | 다 | 라 | 마 | 바 | 사"),
            "7 columns; A4 landscape allows 2-6", "landscape")

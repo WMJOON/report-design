@@ -54,7 +54,7 @@ footer_right: 2099.12.31
 | `- item` / `1. item` | Bullet / numbered list |
 | ```` ```metrics ```` | 2–3 column KPI / risk metric row (`label \| value \| caption`) |
 | ```` ```diagram <variant> ```` | Native vector diagram (`steps`, `boundary`, `pipeline`, `layers`, `cycle`; extended: `timeline`, `gantt`, `quadrant`, `compare`, `tree`, `funnel`, `pyramid`, `venn`; maps: `architecture`, `schema`, `process`, `matrix`; charts: `bar`, `dot`, `line` — see §5) |
-| ```` ```columns 2 ```` / ```` ```columns 3 ```` | 2-column or 3-column layout separated by `\|\|\|` (mix prose, lists, callouts, images, or diagrams) |
+| ```` ```columns 2 ```` / ```` ```columns 3 ```` | 2-column or 3-column layout separated by `\|\|\|` (mix prose, lists, callouts, images, or diagrams). Options after the count: a grid ratio `4/6` or `2:3`, and `bare` — see "Columns on the layout grid" below |
 | ```` ```grid 2x2 ```` | 4-split boxed 2×2 card grid separated by `\|\|\|` |
 | `![caption](path/to/image.png)` | Embedded PNG/JPG image (for charts with no native block, such as radar, line or treemap exports) |
 | `<!-- dds {"semantic": ["Decision"]} -->` | Auto-promotes following paragraph (`Decision` → decision badge, `Assumption`/`Claim` → hypothesis, `Policy`/`Constraint`/`Risk`/`Rationale` → callout) |
@@ -69,7 +69,7 @@ Same block form as the base five: ```` ```diagram <variant> ````, optional `eyeb
 | `gantt` | `columns: 1주 \| 2주 \| …` then `- 작업 \| 2-4` (1-based inclusive column range, or one column `3`) | 2–12 / 2–10 columns, 2–8 / 2–5 tasks |
 | `quadrant` | `x: 낮음 \| 높음`, `y: 낮음 \| 높음`, optional `quadrants: 좌상 \| 우상 \| 좌하 \| 우하`, then `- 항목 \| tl` (`tl`/`tr`/`bl`/`br`) | 4 / 2 items per quadrant |
 | `compare` | `criteria: 비용 \| 속도 \| …` then `- 대안 \| 값 \| 값 \| …` (one value per criterion) | 2–4 options, 2–6 / 2–4 criteria |
-| `tree` | Nested `- 제목 \| 설명(선택)` lines, indented by 2 spaces per level; exactly one unindented root | 3 levels; 2–5 / 2–4 children under the root, up to 3 / 2 under each child; on 16:9 third-level nodes take a title only |
+| `tree` | Nested `- 제목 \| 설명(선택)` lines, indented by 2 spaces per level; exactly one unindented root | 3 levels; 2–5 children under the root, up to 3 under each child (A4 and 16:9 since v0.9.2); on 16:9 third-level nodes take a title only |
 | `funnel` | `- 단계` / `- 단계 \| 설명` / `- 단계 \| 값 \| 설명` (top = widest) | 3–6 / 3–4 levels |
 | `pyramid` | Same as funnel; first line is the top (narrowest) level | 3–5 / 3–4 levels |
 | `venn` | `- 집합 \| 설명(선택)` per set, optional `center: 교집합 라벨` | 2–3 sets |
@@ -90,8 +90,8 @@ Landscape A4 (`--layout landscape`) is about 1.5× the text width of portrait bu
 | `timeline` | 3–6 milestones | 3–8 | 3–5 |
 | `gantt` | 2–12 columns | 2–16 | 2–10 |
 | `line` | 3–16 points | 3–24 | 3–10 |
-| `process` | 2–5 lanes × 3–6 steps | 2–4 lanes × 3–10 steps | 2–3 × 3–8 |
-| `matrix` | 2–16 rows × 2–4 columns | 2–12 rows × 2–6 columns | 2–8 × 2–5 |
+| `process` | 2–5 lanes × 3–6 steps | 2–4 lanes × 3–10 steps | 2–4 × 3–8 (4 lanes since v0.9.2) |
+| `matrix` | 2–16 rows × 2–4 columns | 2–12 rows × 2–6 columns | 2–10 × 2–6 (v0.9.2) |
 | others (`boundary`, `layers`, `cycle`, `quadrant`, `compare`, `tree`, `funnel`, `pyramid`, `venn`, `bar`, `dot`, `architecture`, `schema`) | same as portrait | same as portrait | — |
 
 In document layouts a heading, the single description paragraph directly under it and the following figure (diagram, chart, image, table) stay together: when the figure moves to the next page they move with it. The group is glued only while it is at most 88% of a page tall (`GLUE_FILL_LIMIT` in `render_md.py`); a taller figure or table keeps the older behaviour (only the heading stays with the next block), which avoids blank or half-empty pages. Slides are unchanged.
@@ -99,3 +99,27 @@ In document layouts a heading, the single description paragraph directly under i
 Text limits (characters, A4 / 16:9): timeline date 20/16, title 28/24, body 80/56 · gantt column label 8/6, task label 28/20 · quadrant item 24/16, x-axis label 16/14, y-axis label 10/8, quadrant name 20/14 · compare option 24/20, criterion 16/14, value 48/28 · tree title 24/16, body 40/24 · funnel/pyramid title 12/10, value 8/8, body 72/40 · venn set 10/8, body 72/48, center 10/8 · bar/dot row label 24/16, series name 12/10, unit 6 · line x label 10/8. Values must be numbers (`1,240`, `−4.56`, `+0.3`); a row label over 2 lines or labels that leave the bars less than 35% of the width stop the render. The 16:9 limits keep a diagram, its headline and a one-line lead on one slide. Besides the character limits, text that still does not fit its shape after wrapping (a gantt column label over 2 lines, a funnel/pyramid band over 2 title lines, a venn label outside its circle or overlap) stops the render with the same kind of path.
 
 Layout notes: funnel/pyramid descriptions sit in a right-hand column with leader lines; venn descriptions form a legend below the circles on A4 and a right-hand column on 16:9. On slides, a diagram that is shorter than the slide grows (gantt/compare/bar/dot rows, line plot height, funnel/pyramid bands, quadrant cells, venn radius) and the rest of the space centers it. Write content to the 16:9 limits when the same file is rendered in both layouts. `architecture`, `schema`, `process` and `matrix` are drawn as SVG in points at the text width (node titles at body size, labels at small size) and embedded as vector; see [diagram-grammar.md §16–19](diagram-grammar.md). Examples: `examples/sample-diagrams-extended.md`, `examples/sample-charts.md` (bar · dot · line), `examples/sample-architecture-schema.md`, `examples/sample-process.md`, `examples/sample-concepts.md` (+ `sample-concepts.ttl`).
+
+## Columns on the layout grid (16:9, v0.9.2)
+
+`columns 2` / `columns 3` keep equal widths when you give no ratio (unchanged). A ratio snaps the cells to the slide's **editorial column grid**:
+
+- **Grid values** live in the layout TTL (`assets/layout/slide.ttl`), all optional with these defaults: `rd:gridReferenceWidthPx 1920`, `rd:gridMarginPx 96`, `rd:gridColumns 10`, `rd:gridGapPx 32` → 1920 − 2×96 = 1728px = 10 columns × 144px + 9 gaps × 32px. The grid spans the slide's content width, so the px values scale to the page; the page margins (`rd:marginLeftMm` …) are unchanged. A custom layout (`--layout my-slide.ttl`) can change them; a layout without these properties uses the defaults.
+- **`columns 2 4/6`** — grid columns per cell: 4 columns (672px) + one gap (32px) + 6 columns (1024px). Other splits: `5/5`, `3/7`. The numbers must be whole, ≥ 1, and add up to at most the grid's column count (fewer leaves the right-hand columns empty); more is an error. `columns 3 3/4/3` for three cells.
+- **`columns 2 2:3`** (or `40:60`, `35:65`) — a ratio, scaled to the whole grid and snapped to the nearest whole columns (largest remainder; ties go to the earlier cell): `2:3` → `4/6`, `1:1` → `5/5`, `3:7` → `3/7`. A cell that would get 0 columns (`1:30`) is an error.
+- **`bare`** — cells that hold a diagram or an image lose their card/panel (text cells keep theirs). `bare=all` removes the card of every cell; `bare=1`, `bare=2`, `bare=1,2` pick cells by number. Without `bare` nothing changes. Bare figures are centred in their cell.
+- **Height fit** (when a ratio or `bare` is given): a figure in a cell is scaled **uniformly** (aspect ratio kept, nothing cropped, nothing leaves its cell) up to the slide body height. Native diagrams grow their cards and spacing; SVG diagrams (`process`, `matrix`, `architecture`, `schema`) are laid out on a narrower canvas and scaled up, so their text grows with them and never gets smaller than the equal-width layout. The matrix full-size height guard follows the cell height.
+- Put the whole block in a four-backtick fence so the diagram fence can nest:
+
+`````markdown
+````columns 2 4/6 bare=all
+- 왼쪽 설명 불릿
+- 둘째 불릿
+|||
+```diagram tree
+...
+```
+````
+`````
+
+A five-branch `tree` with three children each wants the right cell at 6 columns or more (`4/6`, `3/7`); at `5/5` labels wrap inside their boxes and the slide is scaled down.

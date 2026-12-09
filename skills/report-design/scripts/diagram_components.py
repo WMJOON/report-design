@@ -482,7 +482,7 @@ DIAGRAM_LIMITS["presentation"].update({
     "quad_items_max": 2, "quad_item": 16, "quad_axis": 14, "quad_ylabel": 8, "quad_title": 14,
     "options_min": 2, "options_max": 4, "criteria_min": 2, "criteria_max": 4,
     "cmp_title": 20, "cmp_criterion": 14, "cmp_value": 28,
-    "tree_l1_min": 2, "tree_l1_max": 4, "tree_l2_max": 2, "tree_title": 16, "tree_body": 24,
+    "tree_l1_min": 2, "tree_l1_max": 5, "tree_l2_max": 3, "tree_title": 16, "tree_body": 24,
     "tree_l2_body": False,
     "bands_min": 3, "funnel_max": 4, "pyramid_max": 4, "band_title": 10, "band_value": 8, "band_body": 40,
     "venn_title": 8, "venn_body": 48, "venn_center": 8,
@@ -970,8 +970,9 @@ def _wrap_h(p, width):
 class DiagramFlowable(Flowable):
     """Self-measuring vector editorial diagram flowable for ReportLab."""
 
-    def __init__(self, data, tokens, presentation=False, target_height=None):
+    def __init__(self, data, tokens, presentation=False, target_height=None, bare=False):
         super().__init__()
+        self.bare = bare  # True: no panel frame (fill and border) around the diagram
         self.data = data
         self.tokens = tokens
         self.dp = tokens["diagram_palette"]
@@ -2688,8 +2689,9 @@ class DiagramFlowable(Flowable):
             "shadow": _blend(dp["rule"], self.white, 0.35),
             "white": self.white,
         })
-        _draw_box(c, 0, box_y, self.width, lo["box_h"], _blend(dp["paper"], self.white, 0.35),
-                  _blend(dp["rule"], self.white, 0.45), 0.6, radius=8.0 if self.presentation else 6.0)
+        if not self.bare:
+            _draw_box(c, 0, box_y, self.width, lo["box_h"], _blend(dp["paper"], self.white, 0.35),
+                      _blend(dp["rule"], self.white, 0.45), 0.6, radius=8.0 if self.presentation else 6.0)
 
         eyebrow_y = box_y + lo["box_h"] - lo["pad_top"] - lo["eyebrow_h"]
         lo["eyebrow_p"].drawOn(c, lo["pad_x"], eyebrow_y)

@@ -52,6 +52,10 @@ SPACING_MAP = {
     "paragraph_gap": RD.paragraphGap,
 }
 
+# Editorial layout grid (slides): px on a reference canvas, optional in a layout TTL (these defaults apply when absent).
+GRID_DEFAULTS = {"reference_width_px": 1920.0, "margin_px": 96.0, "columns": 10, "gap_px": 32.0}
+
+
 DOCUMENT_TYPO_ROLES = ("h1", "h2", "h3", "h4", "body", "small", "metric")
 DOCUMENT_HIERARCHY = ("h1", "h2", "h3", "h4", "body", "small")
 
@@ -150,6 +154,18 @@ def load_layout(layout_spec):
         "text_card": _opt_float(g, lo, RD.textCardMaxGrowth, "textCardMaxGrowth", 1.35, 1.0, 4.0),
     }
 
+    grid = {
+        "reference_width_px": _opt_float(g, lo, RD.gridReferenceWidthPx, "gridReferenceWidthPx", GRID_DEFAULTS["reference_width_px"], 320.0, 8000.0),
+        "margin_px": _opt_float(g, lo, RD.gridMarginPx, "gridMarginPx", GRID_DEFAULTS["margin_px"], 0.0, 1000.0),
+        "columns": int(_opt_float(g, lo, RD.gridColumns, "gridColumns", GRID_DEFAULTS["columns"], 2.0, 24.0)),
+        "gap_px": _opt_float(g, lo, RD.gridGapPx, "gridGapPx", GRID_DEFAULTS["gap_px"], 0.0, 200.0),
+    }
+    grid_w = grid["reference_width_px"] - 2 * grid["margin_px"]
+    if grid_w <= 0 or grid_w - (grid["columns"] - 1) * grid["gap_px"] <= 0:
+        raise ValueError(f"{path}: grid leaves no room for columns (width {grid['reference_width_px']}px, margin {grid['margin_px']}px, "
+                         f"{grid['columns']} columns, gap {grid['gap_px']}px)")
+    grid["column_px"] = (grid_w - (grid["columns"] - 1) * grid["gap_px"]) / grid["columns"]
+
     typography = {}
     for tnode in g.objects(lo, RD.hasTypography):
         role = _one_str(g, tnode, RD.role, "rd:role")
@@ -190,6 +206,7 @@ def load_layout(layout_spec):
         },
         "spacing": spacing,
         "growth": growth,
+        "grid": grid,
         "typography": typography,
     }
 
@@ -259,6 +276,7 @@ def load_design_system(layout_spec="document", theme_spec="editorial"):
         "typography": layout["typography"],
         "spacing": layout["spacing"],
         "growth": layout["growth"],
+        "grid": layout["grid"],
         "border_width": 0.5,
         "footer": theme["footer"],
     }
