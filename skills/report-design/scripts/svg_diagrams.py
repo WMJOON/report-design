@@ -1888,6 +1888,7 @@ def build_matrix(data, width, palette, sizes, presentation=False, orientation="p
     # chips: label wrapped to 2 lines inside the cell; chips flow left to right and wrap
     chip_lh = fs_chip * 1.2
     chip_pad_x, chip_pad_y, gap = 3.0, 2.2, 2.5
+    ref_clear = fs_ref * 1.2  # minimum clear space between the last chip and the reference text on the same line
     chip_cache = {}
 
     def chip_box(code, path):
@@ -1913,7 +1914,10 @@ def build_matrix(data, width, palette, sizes, presentation=False, orientation="p
             rw = _measure(c["ref"], fs_ref)
             if rw > inner:
                 raise SvgDiagramError(f"{c['path']}: reference '{c['ref']}' is wider than the cell ({inner:.0f}pt); shorten it")
-            if x + rw <= inner:  # same line as the last chip, right-aligned
+            # v0.9.4: the reference shares the last chip line only if it keeps ref_clear (1.2 em) from the last chip's edge
+            # (x - gap); otherwise it goes on its own line under the chips (option "row grows", never a reserved column,
+            # so single-chip cells and every cell that already had room keep their shape).
+            if not placed or inner - rw - (x - gap) >= ref_clear:  # same line as the last chip, right-aligned
                 ref = (inner - rw, y + line_h - chip_pad_y)
             else:
                 y, line_h = y + line_h + 1.5, fs_ref * 1.2

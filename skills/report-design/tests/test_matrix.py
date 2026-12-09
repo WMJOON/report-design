@@ -200,4 +200,67 @@ r = subprocess.run([PY, str(SK / "scripts" / "render_md.py"), "-i", str(SK / "ex
                     "--layout", "landscape"], capture_output=True, text=True)
 pages = subprocess.run(["pdfinfo", str(d / "m.pdf")], capture_output=True, text=True).stdout if r.returncode == 0 else ""
 check("sample-landscape-matrix renders on 1 landscape page", "Pages:           1" in pages, r.stderr[-200:] + pages)
+
+
+# ---- reference mark vs chips (v0.9.4): the small reference text in a cell's lower right keeps clear of the chips ----------
+import render_md as rm  # noqa: E402
+
+rm.register_fonts(load_design_system("slide", "editorial")[0], Path.home() / "Library/Fonts")  # real glyph widths, as when rendering
+_pal = None
+
+
+def _palette():
+    global _pal
+    if _pal is None:
+        tk, _ = load_design_system("slide", "editorial")
+        _pal = dict(tk["diagram_palette"], viz=tk.get("viz_palette", {}), concepts=tk.get("concepts"))
+    return _pal
+
+
+def ref_matrix(ncols, labels, chips, ref):
+    b = "cols: " + " | ".join(f"열{k}" for k in range(1, ncols + 1)) + "\nvalues: A=" + labels[0] + " @green | B=" + labels[1] + \
+        " @amber | C=" + labels[2] + " @violet\nrow: R1 | 항목 1 | a.b\nrow: R2 | 항목 2 | c.d\n"
+    for r in (1, 2):
+        for j in range(1, ncols + 1):
+            b += f"- R{r} | {j} | {chips[(j - 1) % len(chips)]} | {ref}\n"
+    return b
+
+
+def ref_clearances(svg, ref):
+    """(horizontal clearance to the nearest chip on the ref's line, overlap?) for every ref text in the svg."""
+    rects = [tuple(map(float, m)) for m in re.findall(r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="2"', svg)]
+    out = []
+    for m in re.finditer(r'<text x="([\d.]+)" y="([\d.]+)" font-size="([\d.]+)"[^>]*>' + re.escape(ref) + "</text>", svg):
+        x, y, fs = float(m[1]), float(m[2]), float(m[3])
+        tw = sd._measure(ref, fs)
+        gap = 1e9
+        for rx, ry, rw, rh in rects:
+            if rw > 20 and y - fs * 0.8 < ry + rh and y + fs * 0.2 > ry:  # same band as the text
+                if rx < x + tw and rx + rw > x:
+                    gap = -1.0  # overlap
+                elif rx + rw <= x:
+                    gap = min(gap, x - (rx + rw))
+        out.append((gap, fs))
+    return out
+
+
+CONTEXTS = (("A4 portrait", 480.0, False, "portrait", (3, 4)), ("A4 landscape", 760.0, False, "landscape", (4, 6)),
+            ("slide", 860.0, True, "portrait", (4, 6)), ("slide 4/6 cell", 560.0, True, "portrait", (4, 6)))
+LABELS = (("바로", "확인", "연결"), ("바로 처리", "조건 확인", "담당자 연결"), ("바로 처리 완료", "조건 확인 후 처리", "담당자 연결 안내"))
+for name, width, pres, ori, ncs in CONTEXTS:
+    worst, built = 1e9, 0
+    for nc in ncs:
+        for labels in LABELS:
+            for chips in (("A",), ("A, B",), ("A, B, C",), ("A", "A, B", "A, B, C")):
+                for ref in ("6-7-1", "6-7-12", "6-7-123-4"):
+                    try:
+                        svg, _ = sd.build_svg_diagram("matrix", ref_matrix(nc, labels, chips, ref), width, _palette(), pres, ori)
+                    except sd.SvgDiagramError:
+                        continue
+                    built += 1
+                    for gap, fs in ref_clearances(svg, ref):
+                        worst = min(worst, gap / fs)
+    check(f"{name}: reference text never overlaps a chip and keeps >= 1.2 em clear (worst {worst:.2f} em, {built} cases)",
+          built > 0 and worst >= 1.2, f"worst clearance {worst:.2f} em")
+
 sys.exit(1 if fails else 0)

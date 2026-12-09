@@ -91,7 +91,7 @@ Landscape A4 (`--layout landscape`) is about 1.5× the text width of portrait bu
 | `gantt` | 2–12 columns | 2–16 | 2–10 |
 | `line` | 3–16 points | 3–24 | 3–10 |
 | `process` | 2–5 lanes × 3–6 steps | 2–4 lanes × 3–10 steps | 2–4 × 3–8 (4 lanes since v0.9.2) |
-| `matrix` | 2–16 rows × 2–4 columns | 2–12 rows × 2–6 columns | 2–10 × 2–6 (v0.9.2); drawn up to 340pt tall (v0.9.3) |
+| `matrix` | 2–16 rows × 2–4 columns | 2–12 rows × 2–6 columns | 2–10 × 2–6 (v0.9.2); drawn up to 340pt tall (v0.9.3); a cell's reference text goes under the chips when it would sit closer than 1.2 em to the last chip (v0.9.4) |
 | others (`boundary`, `layers`, `cycle`, `quadrant`, `compare`, `tree`, `funnel`, `pyramid`, `venn`, `bar`, `dot`, `architecture`, `schema`) | same as portrait | same as portrait | — |
 
 In document layouts a heading, the single description paragraph directly under it and the following figure (diagram, chart, image, table) stay together: when the figure moves to the next page they move with it. The group is glued only while it is at most 88% of a page tall (`GLUE_FILL_LIMIT` in `render_md.py`); a taller figure or table keeps the older behaviour (only the heading stays with the next block), which avoids blank or half-empty pages. Slides are unchanged.
