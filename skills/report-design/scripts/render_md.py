@@ -420,6 +420,19 @@ def _strip_tone_flag(text):
     return s, tone
 
 
+def _parse_diagram_options(rest, variant):
+    """Options after ```diagram <variant>: only shadow=on|off (default off, flat cards)."""
+    shadow = False
+    for tok in rest.split():
+        m = re.match(r"^shadow=(on|off)$", tok, re.I)
+        if not m:
+            raise ValueError(f"diagram {variant}: unknown option '{tok}' (supported: shadow=on|off)")
+        shadow = m.group(1).lower() == "on"
+    if shadow and variant in SVG_DIAGRAM_VARIANTS:
+        raise ValueError(f"diagram {variant}: shadow=on applies to native diagrams only, not {variant}")
+    return shadow
+
+
 def parse_diagram_block(variant, body_text, mode):
     """Parse lightweight Markdown-native diagram DSL into validated diagram dict."""
     if variant in EXTENDED_DIAGRAM_VARIANTS:
@@ -684,10 +697,14 @@ def parse_markdown(md_text, mode):
             dm = re.match(rf"^diagram\s+({'|'.join(sorted(DIAGRAM_VARIANTS | SVG_DIAGRAM_VARIANTS))})\b", info, re.I)
             cm = re.match(r"^columns\s+([23])\b(.*)$", info, re.I)
             gm = re.match(r"^grid\s+2x2\b", info, re.I)
+            shadow = _parse_diagram_options(info[dm.end():], dm.group(1).lower()) if dm else False
             if dm and dm.group(1).lower() in SVG_DIAGRAM_VARIANTS:
                 blocks.append({"kind": "svgdiagram", "variant": dm.group(1).lower(), "content": content})
             elif dm:
-                blocks.append({"kind": "diagram", "data": parse_diagram_block(dm.group(1).lower(), content, mode)})
+                ddata = parse_diagram_block(dm.group(1).lower(), content, mode)
+                if shadow:
+                    ddata["shadow"] = True
+                blocks.append({"kind": "diagram", "data": ddata})
             elif cm:
                 cols = [c.strip() for c in re.split(r"^\s*\|\|\|\s*$", content, flags=re.M) if c.strip()]
                 ratio, bare, frame_none = _parse_column_options(cm.group(2), int(cm.group(1)))

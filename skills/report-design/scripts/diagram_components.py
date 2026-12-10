@@ -382,7 +382,8 @@ def _draw_arrow(canvas, x1, y1, x2, y2, color_hex, head_len=4.6, head_w=2.6, lin
 
 
 # Per-draw look, set by DiagramFlowable.draw(): ink outlines are softened to a
-# blended border, corners are rounded and white cards get a faint drop shadow.
+# blended border and corners are rounded. Cards are flat (no drop shadow) by
+# default; ```diagram <variant> shadow=on sets "shadow" to restore it.
 _LOOK = {"radius": 0.0, "stroke_map": {}, "fill_map": {}, "shadow": None, "white": "#FFFFFF",
          "accent": None, "accent_tint": None, "arrow_scale": 1.0}
 
@@ -2686,7 +2687,7 @@ class DiagramFlowable(Flowable):
             "fill_map": {dp["paper_2"].upper(): _blend(dp["paper_2"], self.white, 0.45)},
             "accent": dp["accent"], "accent_tint": dp["accent_tint"],
             "arrow_scale": 1.45 if self.presentation else 1.0,
-            "shadow": _blend(dp["rule"], self.white, 0.35),
+            "shadow": _blend(dp["rule"], self.white, 0.35) if self.data.get("shadow") else None,
             "white": self.white,
         })
         if not self.bare:

@@ -7,6 +7,7 @@ Native ReportLab vector diagrams styled after [cathrynlavery/diagram-design](htt
 1. **Deletion over decoration**: Include only nodes that carry distinct meaning. If a 3-column Markdown table communicates the same information, use a table instead.
 2. **1–2 focal accents max**: Mark focal nodes with trailing ` *` on at most **2** nodes/zones/stages/layers/items per diagram. `diagram_components.py` rejects diagrams exceeding 2 accents.
 3. **Zero slop**: No shadows, no gradients, no rainbow palettes. Neutral `diagramPaper` (`#F5F5F5`), `diagramPaper2` (`#ECECEC`), `diagramInk` (`#2D3142`), and `diagramMuted` (`#4F5D75`) from the active `.ttl` skin carry structure; `diagramAccent` (`#BF4520`) marks only the focal point.
+4. **Flat cards by default (v0.9.5)**: white node cards in native diagrams (tree, steps, boundary, …) draw no drop shadow, only the hairline border. To bring the faint shadow back for one diagram, add `shadow=on` to the fence: ```` ```diagram tree shadow=on ````. `shadow=off` is the default; other fence options are rejected, and `shadow=on` is rejected on the SVG variants (process, matrix, architecture, schema), which never draw shadows.
 
 ## Variant selection
 

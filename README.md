@@ -266,7 +266,7 @@ center: 지속 자산화
 
 다이어그램은 [cathrynlavery/diagram-design](https://github.com/cathrynlavery/diagram-design)의 에디토리얼 원칙을 따릅니다.
 
-- 그림자와 그라데이션 없이 평평한 선과 면으로만 구조를 보여 줍니다.
+- 그림자와 그라데이션 없이 평평한 선과 면으로만 구조를 보여 줍니다. 노드 카드도 기본은 그림자 없이 테두리만 그리고(v0.9.5), 꼭 필요하면 ```` ```diagram tree shadow=on ````처럼 다이어그램마다 옅은 그림자를 켤 수 있습니다(SVG 다이어그램 process·matrix·architecture·schema 제외).
 - 강조색은 다이어그램마다 핵심 노드 1~2개에만 씁니다.
 - 외부 그림 없이 ReportLab 벡터와 Noto Sans KR로 직접 그려서, 인쇄해도 화면에서 봐도 선명합니다.
 
