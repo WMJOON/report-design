@@ -9,6 +9,7 @@ Both are written in points at the final content width, so text sizes follow the 
 The SVG is embedded through the same svglib path as `![...](x.svg)` images.
 """
 import re
+import sys
 
 import font_metrics
 from xml.sax.saxutils import escape
@@ -42,6 +43,15 @@ def ladder_sizes(ladder, roles, k=1.0):
 
 class SvgDiagramError(ValueError):
     pass
+
+
+class SvgOverflow(SvgDiagramError):
+    """A size overflow (v0.9.10): `need` and `avail` (pt) of the measure that broke, so the renderer can compute the text
+    scale that fits (avail / need) instead of stopping. Raised only for limits that scale with the text."""
+
+    def __init__(self, msg, need, avail, kind="width"):
+        super().__init__(msg)
+        self.need, self.avail, self.kind = float(need), float(avail), kind  # kind "height": a figure-height limit (pt)
 
 
 def _measure(text, size, bold=False):
@@ -447,8 +457,75 @@ class _Svg:
         return "\n".join([head] + self.out + ["</svg>"])
 
 
+# Gap between columns (architecture, schema): an edge label between two neighbouring columns keeps at least this much line
+# on each side of its white-out box. 10pt = 20px on a 1920px-wide slide (the 16:9 grid spans 1728px = 858pt of content,
+# 1px = 0.497pt) at the layout text size; a figure drawn smaller shortens it in proportion.
+EDGE_MIN_RUN = 10.0
+LABEL_BOX_PAD = 2.5  # svg.label_box draws its white-out 2.5pt past the text on each side
+GUTTER_MAX_SHARE = 0.5  # the gap takes at most half a column; a longer label makes the text smaller (v0.9.10 ratio fit)
+
+
+def _edge_gutter(base, col_w, cols, edges, size, what):
+    """The gap between columns: the old width (base) unless a label on an edge between neighbouring columns needs more,
+    label + EDGE_MIN_RUN and the label box padding on each side (architecture zones hug their nodes by 5pt, less than
+    EDGE_MIN_RUN, so a label never sits on a zone border and needs nothing extra). Labels of edges
+    within one column sit in a row gap and labels of edges over 2+ columns on a detour, so they do not set the gap."""
+    lw = max([_label_width(e["label"], size, e["focal"]) for e in edges
+              if e["label"] and e["src"] in cols and e["dst"] in cols and abs(cols[e["src"]] - cols[e["dst"]]) == 1] + [0.0])
+    fixed = 2 * (EDGE_MIN_RUN + LABEL_BOX_PAD)
+    need = lw + fixed if lw else 0.0
+    if need <= base:
+        return base
+    cap = col_w * GUTTER_MAX_SHARE
+    if need > cap:
+        raise SvgOverflow(f"{what}: an edge label of {lw:.0f}pt needs a {need:.0f}pt gap between columns, more than half a "
+                          f"column ({cap:.0f}pt); shorten the label or use a wider cell", lw, max(cap - fixed, 1.0))
+    return need
+
+
+def _row_channels(boxes):
+    """y of the free horizontal channels: the middle of each gap between rows of boxes."""
+    rows = sorted({b["row"] for b in boxes.values()})
+    out = []
+    for r, r2 in zip(rows, rows[1:]):
+        lo = max(b["y"] + b["h"] for b in boxes.values() if b["row"] == r)
+        hi = min(b["y"] for b in boxes.values() if b["row"] == r2)
+        if hi > lo:
+            out.append((lo + hi) / 2)
+    return out
+
+
+def _detour(pl, p1, p2, boxes, gutter, rects):
+    """Paths that keep off every box (gaps between columns, channels between rows); the shortest that is free, or None."""
+    (x1, y1), (x2, y2) = p1, p2
+    chans = _row_channels(boxes)
+    cands = []
+    if pl["sa"] in ("left", "right"):
+        gx1 = x1 + (gutter / 2 if pl["sa"] == "right" else -gutter / 2)
+        gx2 = x2 + (gutter / 2 if pl["sb"] == "right" else -gutter / 2)
+        cands.append([(x1, y1), (gx1, y1), (gx1, y2), (x2, y2)])
+        for cy in chans:
+            cands.append([(x1, y1), (gx1, y1), (gx1, cy), (gx2, cy), (gx2, y2), (x2, y2)])
+    else:
+        down = pl["sa"] == "bottom"
+        a = pl["a"]
+        after = [c for c in chans if (c > y1 if down else c < y1)]
+        before = [c for c in chans if (c < y2 if down else c > y2)]
+        if after and before:
+            ry1 = min(after) if down else max(after)
+            ry2 = max(before) if down else min(before)
+            for gx in (a["x"] + a["w"] + gutter / 2, a["x"] - gutter / 2):
+                cands.append([(x1, y1), (x1, ry1), (gx, ry1), (gx, ry2), (x2, ry2), (x2, y2)])
+
+    def cost(pts):
+        return sum(abs(q[0] - r[0]) + abs(q[1] - r[1]) for q, r in zip(pts, pts[1:])) + 6.0 * (len(pts) - 2)
+    free = [c for c in cands if not path_hits(c, rects)]
+    return min(free, key=cost) if free else None
+
+
 def _route(edges, boxes, gutter):
-    """Give every edge an orthogonal path between box sides; spread ports that share a side."""
+    """Give every edge an orthogonal path between box sides; spread ports that share a side. A path that would cross a
+    box is re-routed through the gaps between columns and the channels between rows (v0.9.10)."""
     plans = []
     for e in edges:
         a, b = boxes[e["src"]], boxes[e["dst"]]
@@ -508,7 +585,9 @@ def _route(edges, boxes, gutter):
         coord[(i, "a")], coord[(i, "b")] = (x1, y), (x2, y)
 
     lanes = {}
+    hlanes = {}
     routed = []
+    rects = [(b["x"], b["y"], b["w"], b["h"]) for b in boxes.values()]
     for i, pl in enumerate(plans):
         (x1, y1), (x2, y2) = coord[(i, "a")], coord[(i, "b")]
         if pl["sa"] in ("left", "right"):
@@ -519,8 +598,6 @@ def _route(edges, boxes, gutter):
                 mx = x2 - sign * gutter / 2
                 if (mx - x1) * sign < 2:  # target gutter behind the source: use the midpoint
                     mx = (x1 + x2) / 2
-                key = round(mx)
-                lanes.setdefault(key, []).append(i)
                 pts = [(x1, y1), (mx, y1), (mx, y2), (x2, y2)]
         else:
             if abs(x1 - x2) < 0.5:
@@ -528,15 +605,37 @@ def _route(edges, boxes, gutter):
             else:
                 my = (y1 + y2) / 2
                 pts = [(x1, y1), (x1, my), (x2, my), (x2, y2)]
+        if path_hits(pts, rects):
+            alt = _detour(pl, (x1, y1), (x2, y2), boxes, gutter, rects)
+            if alt:
+                pts = alt
+            else:
+                print(f"[report-design] diagram: edge {pl['e']['src']} > {pl['e']['dst']} crosses a box; no free route "
+                      f"through the gaps between columns and rows", file=sys.stderr)
+        # nudge lanes: vertical segments in a gap between columns, horizontal ones in a channel between rows
+        for k in range(1, len(pts) - 2):
+            (ax, ay), (bx, by) = pts[k], pts[k + 1]
+            if abs(ax - bx) < 0.01 and (pl["sa"] in ("left", "right") or len(pts) > 4):
+                lanes.setdefault(round(ax), []).append((i, k))
+            elif abs(ay - by) < 0.01 and len(pts) > 4:
+                hlanes.setdefault(round(ay), []).append((i, k))
         routed.append([pl["e"], pts])
     for key, idxs in lanes.items():  # nudge edges that share a vertical lane
         if len(idxs) < 2:
             continue
-        for k, i in enumerate(idxs):
-            off = (k - (len(idxs) - 1) / 2) * 3.0
+        for n, (i, k) in enumerate(idxs):
+            off = (n - (len(idxs) - 1) / 2) * 3.0
             pts = routed[i][1]
-            pts[1] = (pts[1][0] + off, pts[1][1])
-            pts[2] = (pts[2][0] + off, pts[2][1])
+            pts[k] = (pts[k][0] + off, pts[k][1])
+            pts[k + 1] = (pts[k + 1][0] + off, pts[k + 1][1])
+    for key, idxs in hlanes.items():  # ... and a shared channel between rows
+        if len(idxs) < 2:
+            continue
+        for n, (i, k) in enumerate(idxs):
+            off = (n - (len(idxs) - 1) / 2) * 3.0
+            pts = routed[i][1]
+            pts[k] = (pts[k][0], pts[k][1] + off)
+            pts[k + 1] = (pts[k + 1][0], pts[k + 1][1] + off)
     return routed
 
 
@@ -614,7 +713,8 @@ def _wrap(text, size, limit, max_lines, path):
     if cur.strip():
         lines.append(cur.rstrip())
     if len(lines) > max_lines:
-        raise SvgDiagramError(f"{path}: text '{text}' needs more than {max_lines} lines in its box ({limit:.0f}pt); shorten it")
+        raise SvgOverflow(f"{path}: text '{text}' needs more than {max_lines} lines in its box ({limit:.0f}pt); shorten it",
+                          *_wrap_need(lines, size, max_lines))
     return lines
 
 
@@ -717,13 +817,21 @@ def _wrap_words(text, size, limit, max_lines, path):
         else:
             lines.extend(balanced)
     if len(lines) > max_lines:
-        raise SvgDiagramError(f"{path}: text '{text}' needs more than {max_lines} lines in its box ({limit:.0f}pt); shorten it")
+        raise SvgOverflow(f"{path}: text '{text}' needs more than {max_lines} lines in its box ({limit:.0f}pt); shorten it",
+                          *_wrap_need(lines, size, max_lines))
     return lines
+
+
+def _wrap_need(lines, size, max_lines):
+    """(need, avail) for a text over its line count (v0.9.10): the whole text width against the width the allowed lines
+    actually took when wrapped (line breaks waste the rest of each line), so avail / need < 1 is the text scale estimate."""
+    need = sum(_measure(ln, size) for ln in lines)
+    return need, sum(_measure(ln, size) for ln in lines[:max_lines])
 
 
 def _check(text, size, limit, path, bold=False):
     if _measure(text, size, bold) > limit:
-        raise SvgDiagramError(f"{path}: text '{text}' does not fit its box ({limit:.0f}pt); shorten it")
+        raise SvgOverflow(f"{path}: text '{text}' does not fit its box ({limit:.0f}pt); shorten it", _measure(text, size, bold), limit)
 
 
 def _panel(svg, eyebrow):
@@ -860,7 +968,7 @@ def _draw_kind_legend(svg, styles, top, width, pad, path, centered=False):
             sw_w = max(17.0, _measure(st["chip"], s["chip"], True) + 7.0)
         item_w = sw_w + 4 + _measure(st["label"], size)
         if item_w > width - 2 * pad:
-            raise SvgDiagramError(f"{path}: kind label '{st['label']}' is wider than the picture; shorten it")
+            raise SvgOverflow(f"{path}: kind label '{st['label']}' is wider than the picture; shorten it", item_w, width - 2 * pad)
         if x > pad and x + item_w > width - pad:
             x, y, rows = pad, y + row_h, rows + 1
         if st["mode"] == "chip":
@@ -920,6 +1028,8 @@ def build_architecture(data, width, palette, sizes, presentation=False, gap_extr
     tx = 7.0 if chip_mode or not kinds else max(7.0, 6.0 + _stripes_width(max(st["stripes"] for st in kstyle.values()), sk))  # clears the stripes
     # zones hug their nodes (5pt), so the gutter must hold a label between two zone borders
     gutter = min(max(col_w * 0.2, 22.0, label_w + (20.0 if data["groups"] else 10.0)), col_w * 0.45)
+    gutter = _edge_gutter(gutter, col_w, {n["title"]: n["col"] for n in data["nodes"]}, data["edges"], s["label"],
+                          "diagram(architecture)")
     node_w = col_w - gutter
     body_max = ARCH_SLIDE_BODY_LINES if presentation else 2
     bodies = {n["title"]: (_wrap(n["body"], s["body"], node_w - 7 - tx, body_max, n["path"] + ".body") if n["body"] else [])
@@ -987,9 +1097,9 @@ def build_architecture(data, width, palette, sizes, presentation=False, gap_extr
     if kstyle:
         end += 4.0 + _draw_kind_legend(svg, kstyle, end + 2.0, width, pad, "diagram(architecture).kinds")
     if expanded and end > ARCH_SLIDE_EXPANDED_MAX_H and not gap_extra:  # judged on the natural height, not a cell fill
-        raise SvgDiagramError(f"diagram(architecture): node text needs {title_lines} title and {body_lines} subtitle lines, so the "
+        raise SvgOverflow(f"diagram(architecture): node text needs {title_lines} title and {body_lines} subtitle lines, so the "
                               f"diagram is {end:.0f}pt tall; 16:9 keeps text readable up to {ARCH_SLIDE_EXPANDED_MAX_H:.0f}pt. "
-                              f"Use fewer rows, shorter titles or subtitles")
+                              f"Use fewer rows, shorter titles or subtitles", end, ARCH_SLIDE_EXPANDED_MAX_H, "height")
     return _finish(svg, data.get("eyebrow"), end)
 
 
@@ -1007,6 +1117,8 @@ def build_schema(data, width, palette, sizes, gap_extra=0.0):
     col_w = inner / ncols
     label_w = max([_label_width(e["label"], s["label"], e["focal"]) for e in data["edges"] if e["label"]] + [0])
     gutter = min(max(col_w * 0.2, 24.0, label_w + 6.0), col_w * 0.27)
+    gutter = _edge_gutter(gutter, col_w, {t["title"]: t["col"] for t in data["tables"]}, data["edges"], s["label"],
+                          "diagram(schema)")
     tw = col_w - gutter
     head_h = s["head"] + 9.0
     row_h = s["field"] + 7.0
@@ -1064,7 +1176,11 @@ def build_schema(data, width, palette, sizes, gap_extra=0.0):
                 cw = svg.chip(chip_x, ry + row_h / 2 + s["chip"] * 0.4, r["chip"],
                               p["accent"] if (t["focal"] and r["chip"].upper() == "FK") else p["muted"])
             room = (x + tw - 6) - (chip_x + cw + 6)
-            _check(r["value"], s["value"], room, r["path"] + ".value")
+            if _measure(r["value"], s["value"]) > room:
+                # report the whole row (field, chip, value, paddings) against the table width, so the v0.9.10 ratio fit gets
+                # a ratio that follows the text size instead of the few points left for the value
+                raise SvgOverflow(f"{r['path']}.value: text '{r['value']}' does not fit its box ({room:.0f}pt); shorten it",
+                                  (chip_x + cw + 6 - x) + _measure(r["value"], s["value"]) + 6, tw)
             svg.text(x + tw - 6, base, r["value"], s["value"], p["muted"], anchor="end")
         if t["foot"]:
             fy = y0 + head_h + row_h * len(t["rows"])
@@ -1747,8 +1863,8 @@ def _wrap_dotted(ident, size, limit, max_lines, path):
     lines, cur = [], ""
     for sg in segs:
         if _measure(sg, size) > limit:
-            raise SvgDiagramError(f"{path}: identifier part '{sg.rstrip('.')}' of '{ident}' is wider than the row header "
-                                  f"({limit:.0f}pt); shorten it")
+            raise SvgOverflow(f"{path}: identifier part '{sg.rstrip('.')}' of '{ident}' is wider than the row header "
+                              f"({limit:.0f}pt); shorten it", _measure(sg, size), limit)
         if cur and _measure(cur + sg, size) > limit:
             lines.append(cur)
             cur = ""
@@ -1955,7 +2071,7 @@ def build_matrix(data, width, palette, sizes, presentation=False, orientation="p
         if c["ref"]:
             rw = _measure(c["ref"], fs_ref)
             if rw > inner:
-                raise SvgDiagramError(f"{c['path']}: reference '{c['ref']}' is wider than the cell ({inner:.0f}pt); shorten it")
+                raise SvgOverflow(f"{c['path']}: reference '{c['ref']}' is wider than the cell ({inner:.0f}pt); shorten it", rw, inner)
             # v0.9.4: the reference shares the last chip line only if it keeps ref_clear (1.2 em) from the last chip's edge
             # (x - gap); otherwise it goes on its own line under the chips (option "row grows", never a reserved column,
             # so single-chip cells and every cell that already had room keep their shape).
@@ -2058,18 +2174,20 @@ def build_matrix(data, width, palette, sizes, presentation=False, orientation="p
     total = end + 2.0 + 8.0
     limit = max(MATRIX_LIMITS[key]["max_h"], fit_h or 0.0)  # a slide column that fills the slide body may be taller
     if total > limit:
-        raise SvgDiagramError(f"diagram(matrix): the matrix is {total:.1f}pt tall; "
+        raise SvgOverflow(f"diagram(matrix): the matrix is {total:.1f}pt tall; "
                               f"{ {'presentation': '16:9', 'landscape': 'A4 landscape', 'document': 'A4'}[key]} fits "
                               f"{limit:.0f}pt at full size. Use fewer rows, fewer values per cell "
-                              f"or shorter value labels")
+                              f"or shorter value labels", total, limit, "height")
     return _finish(svg, data.get("eyebrow"), end + 2.0)
 
 
 def build_svg_diagram(variant, body, width, palette, presentation=False, orientation="portrait", bare=False, fit_h=None,
-                      label_scale=1.0, text_factor=None, proc_fit=None, ladder=None, stretch_h=None):
+                      label_scale=1.0, text_factor=None, proc_fit=None, ladder=None, stretch_h=None, fit_scale=1.0):
     """Parse the fenced block body and return (svg_text, caption). bare=True drops the panel frame (fill and border).
+    fit_scale (v0.9.10): the renderer's fit scale for an overflowing figure; text = layout size x label_scale x fit_scale.
     fit_h (pt): the height a figure may take at full size when it sits in a slide column that fills the slide body (matrix guard).
     text_factor: process text size over the A4 sizes (v0.9.7: layout body / 8.9; None = the old SLIDE_SCALE on slides)."""
+    label_scale = label_scale * fit_scale
     svg_text, caption = _build_svg_diagram(variant, body, width, palette, presentation, orientation, fit_h, label_scale,
                                            text_factor, proc_fit, ladder, stretch_h)
     if label_scale != 1.0:

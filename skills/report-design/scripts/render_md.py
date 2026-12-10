@@ -16,6 +16,7 @@ from diagram_components import (
     DIAGRAM_VARIANTS,
     EXTENDED_DIAGRAM_VARIANTS,
     LABEL_MIN_PT,
+    LabelFloorError,
     LABEL_SCALE_RANGE,
     diagram_text_factor,
     slide_ladder,
@@ -51,7 +52,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 from ttl_loader import load_concepts, load_design_system
-from svg_diagrams import DOC_SIZES as SVG_DOC_SIZES, SVG_LADDER, VARIANT_LADDER, ladder_sizes as svg_ladder_sizes, PROCESS_MIN_LANE_PAD, SVG_DIAGRAM_VARIANTS, build_svg_diagram
+from svg_diagrams import SvgOverflow, PROCESS_MIN_LANE_PAD, SVG_DIAGRAM_VARIANTS, build_svg_diagram
 
 
 WIDESCREEN = (13.333 * 72, 7.5 * 72)
@@ -1417,7 +1418,8 @@ def _flow_height(flowables, width, avail_h):
 def _shrink_to_glue(group, extra, width, page_h, target=None):
     """v0.9.9: an A4 SVG figure drawn at the layout ladder (title = body) can be a little taller than the v0.9.8 one, so a
     heading + description + figure group that used to fit a page no longer does and the figure would leave its heading
-    behind. Scale the figure down just enough to fit (centred), but no text below its v0.9.8 size (_rd_min_scale)."""
+    behind. Scale the figure down by the ratio that fits (centred, v0.9.10), but no text below 4.0pt (_rd_min_scale);
+    otherwise the group is not glued (the figure starts the next page, as before v0.9.9)."""
     svgs = [f for f in extra if isinstance(f, SvgFlowable) and getattr(f, "_rd_min_scale", 1.0) < 1.0]
     if len(svgs) != 1:
         return False
@@ -1430,19 +1432,8 @@ def _shrink_to_glue(group, extra, width, page_h, target=None):
     if s >= svg._rd_min_scale:
         svg.width, svg.height = svg.width * s, svg.height * s
         svg.hAlign = "CENTER"
-        print(f"diagram: scaled to {s:.0%} to stay with its heading (v0.9.9)", file=sys.stderr)
+        print(f"diagram: scaled to {s:.0%} to stay with its heading (v0.9.10)", file=sys.stderr)
         return True
-    # Still too tall: draw it as v0.9.8 did (its text sizes and fit) when that version fits with its heading.
-    legacy = getattr(svg, "_rd_legacy", None)
-    if legacy is None:
-        return False
-    keep = (svg.drawing, svg.width, svg.height)
-    d, sc = legacy()
-    svg.drawing, svg.width, svg.height = d, d.width * sc, d.height * sc
-    if _flow_height(group + extra, width, page_h) <= target:
-        print("diagram: drawn at v0.9.8 text sizes to stay with its heading (v0.9.9)", file=sys.stderr)
-        return True
-    svg.drawing, svg.width, svg.height = keep
     return False
 
 
@@ -1486,9 +1477,11 @@ def _glue_headings(story, glue_figures=False, width=None, page_h=None):
                     first = (width is not None and page_h is not None
                              and not any(isinstance(o, (PageBreak, KeepTogether)) for o in out))  # the first group only
                     room = page_h - _flow_height(out, width, page_h) if first else 0.0
-                    first = first and 0.0 < room < page_h * GLUE_FILL_LIMIT
-                    if first and _flow_height(out + group + extra, width, page_h) > page_h - 4.0 \
-                            and _shrink_to_glue(out + group, extra, width, page_h, page_h - 4.0):
+                    first = first and 0.0 < room < page_h - 4.0  # v0.9.10: also when page 1 has more room than the 88% limit
+                    # the spacer after the figure must fit too, or it alone opens a blank page 2
+                    tail = story[j + 1].height if (j + 1 < n and isinstance(story[j + 1], Spacer)) else 0.0
+                    if first and _flow_height(out + group + extra, width, page_h) > page_h - 4.0 - tail \
+                            and _shrink_to_glue(out + group, extra, width, page_h, page_h - 4.0 - tail):
                         group.extend(extra)
                         i = j + 1
                     elif width is None or page_h is None or _flow_height(group + extra, width, page_h) <= page_h * GLUE_FILL_LIMIT:
@@ -1854,8 +1847,9 @@ def _list_paragraphs(blk, body, link_color):
     return out
 
 
-# v0.9.9: overflow errors of the dense grids after which process / matrix are drawn again at their v0.9.8 text sizes
-LEGACY_OVERFLOW_ERRORS = ("at full size", "needs more than 2 lines", "the lane grid is")
+# v0.9.10: an SVG diagram that overflows at the layout text size is drawn at the scale that fits, computed as a ratio
+# (available / needed) from the measure that broke, then measured again; at most this many re-layouts (no search).
+SVG_FIT_PASSES = 3
 PROCESS_MIN_FIT = 0.85  # v0.9.7: a slide process may be scaled down to 85% after its lane padding is used up; below that it is an error
 
 
@@ -2177,13 +2171,14 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             sgroup = blk.get("scale_group")  # v0.9.8 group=<key> / scale=fixed: one scale for the whole group (issue #3)
             sgroups = tokens.get("_scale_groups")
 
-            legacy_text = False
+            text_fit = 1.0  # v0.9.10: text scale that makes an overflowing figure fit (1.0 = layout size)
+
             def _load(width_pt):
                 text, cap = build_svg_diagram(blk["variant"], blk["content"], width_pt, pal, presentation=presentation,
                                               orientation=orient, bare=frame_none,
                                               fit_h=(max_h - 34.0) if fig_max_h else None,
                                               label_scale=blk.get("label_scale", 1.0), text_factor=diagram_text_factor(tokens),
-                                              ladder=None if legacy_text else slide_ladder(tokens),
+                                              ladder=slide_ladder(tokens), fit_scale=text_fit,
                                               stretch_h=stretch_h * width_pt / content_width if stretch_h else None,
                                               proc_fit=(proc_fit[0] * width_pt / content_width, proc_fit[1]) if proc_fit else None)
                 with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as tf:
@@ -2195,11 +2190,13 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 finally:
                     path.unlink(missing_ok=True)
 
-            # v0.9.9: text comes from the layout ladder (title = body). process and matrix limits were tuned at the smaller
-            # v0.9.8 text, so a grid that no longer fits (height limit, 2-line description, 85% floor) is drawn once more at its
-            # v0.9.8 sizes; only when that also fails is it an error (same accepted inputs and messages as v0.9.8).
-            legacy_tries = (False, True) if blk["variant"] in ("process", "matrix") else (False,)
-            for legacy_text in legacy_tries:
+            # v0.9.10: text comes from the layout ladder (title = body). When the figure overflows at that size (a height limit,
+            # a description over its line count, a text wider than its box, a slide process below 85%), the measure that broke
+            # gives the ratio available / needed; the figure is laid out again at text x that ratio and measured again. Wrapping
+            # makes size non-linear in the text scale, so up to SVG_FIT_PASSES ratio steps; no search. The floor is 4.0pt text.
+            fit_passes, at_floor, fit_prev, fit_log = 0, False, None, []
+            while True:
+                ratio, why, meas = None, "", None
                 try:
                     max_h = (frame_height * 0.78) if presentation else (frame_height * 0.9)
                     if fig_max_h:
@@ -2250,43 +2247,51 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                     if sgroup and sgroups is not None:
                         drawing, caption, scale = _apply_scale_group(sgroup, sgroups, blk, drawing, caption, scale, content_width, max_h,
                                                                      _load, last_svg)
+                    # Height: a figure that keeps its limits but not the space is scaled as a drawing, as before (padding and
+                    # legends shrink with it, so its text stays larger than a smaller-text re-layout would give). A slide
+                    # process may be drawn down to 85%; below that its text is laid out again smaller by the height ratio.
                     if presentation and blk["variant"] == "process" and fit < PROCESS_MIN_FIT:
-                        raise ValueError(
-                            f"diagram(process): the lane grid is {1 / fit:.2f}x the available height even with {PROCESS_MIN_LANE_PAD:g}pt lane "
-                            f"padding; drawing it would shrink its text to {fit:.0%} (limit {PROCESS_MIN_FIT:.0%}). Use fewer lanes or a wider cell, "
-                            f"or shorten descriptions to one line")
-                except ValueError as exc:
-                    if legacy_text or len(legacy_tries) == 1 or not any(m in str(exc) for m in LEGACY_OVERFLOW_ERRORS):
-                        raise
-                    print(f"diagram({blk['variant']}): does not fit at body-size text; drawn at v0.9.8 text sizes (v0.9.9)",
-                          file=sys.stderr)
+                        ratio, meas = fit, ("height", max_h / fit, max_h)  # pt: the height the figure needs vs the space
+                        why = f"the figure is {1 / fit:.2f}x the available height"
+                except SvgOverflow as exc:
+                    ratio, why, meas = exc.avail / exc.need, str(exc), (str(exc).split(":")[0], exc.need, exc.avail)
+                except LabelFloorError as exc:
+                    if text_fit >= 1.0 or at_floor:
+                        raise  # the user's label=NN% alone is below the floor, or the floor scale was already tried
+                    text_fit, at_floor = text_fit * LABEL_MIN_PT / exc.min_pt * 1.0005, True  # try the floor scale once
+                    fit_passes += 1
                     continue
-                break
+                if ratio is None:
+                    break
+                if at_floor or fit_passes >= SVG_FIT_PASSES:
+                    need = text_fit * ratio
+                    raise ValueError(
+                        f"diagram({blk['variant']}): does not fit its {content_width:.0f}pt x {max_h:.0f}pt space even at "
+                        f"{text_fit:.0%} text ({why}); it needs about {need:.0%}, and no text may go below {LABEL_MIN_PT:.1f}pt"
+                        f"{' (reached)' if at_floor else ''}. Use a wider cell, fewer rows / lanes / steps or shorter text")
+                fit_passes += 1
+                new_fit = text_fit * min(ratio, 0.98)  # a ratio >= 1 (break waste) must still make progress
+                if meas and fit_prev and fit_prev[1] == meas[0] and abs(fit_prev[0] - text_fit) > 1e-6 \
+                        and fit_prev[2] - meas[1] > 1e-6:
+                    # the same measure overflowed again: part of it does not scale with the text (padding, legend, a
+                    # wrapped line). The two measurements give need = a + b x scale; take the scale where need = avail.
+                    slope = (fit_prev[2] - meas[1]) / (fit_prev[0] - text_fit)
+                    new_fit = min(new_fit, text_fit + (meas[2] - meas[1]) / slope)
+                fit_log.append(f"{text_fit:.0%}->{new_fit:.0%}")
+                fit_prev = (text_fit, meas[0], meas[1]) if meas else None
+                text_fit = max(new_fit, 0.05) * 0.998
+            if text_fit < 1.0:
+                print(f"diagram({blk['variant']}): text fitted to {text_fit:.0%} of the layout size "
+                      f"({fit_passes} ratio step{'s' if fit_passes != 1 else ''}: {', '.join(fit_log)}, v0.9.10)", file=sys.stderr)
             svg_fl = SvgFlowable(drawing, drawing.width * scale, drawing.height * scale)
             svg_fl._rd_center = bare_diagrams  # a cell without a card: centre the figure when it is narrower than the cell
             svg_fl._rd_scale_group = sgroup
-            if not presentation and not legacy_text and not sgroup:
-                # v0.9.9: a page-glue fit may scale it down, no text below its v0.9.8 size (see _shrink_to_glue)
-                lad = slide_ladder(tokens)
-                if lad:
-                    # no text below its v0.9.8 size: the largest old/new ratio over the roles of this variant
-                    new_sz = svg_ladder_sizes(lad, VARIANT_LADDER.get(blk["variant"], SVG_LADDER), blk.get("label_scale", 1.0))
-                    svg_fl._rd_min_scale = min(1.0, max(SVG_DOC_SIZES[r] * blk.get("label_scale", 1.0) / new_sz[r] for r in new_sz))
-
-                    def _legacy(variant=blk["variant"], content=blk["content"], ls=blk.get("label_scale", 1.0), cw=content_width,
-                                mh=max_h, fh=(max_h - 34.0) if fig_max_h else None, fn=frame_none, pal=pal, orient=orient,
-                                tf=diagram_text_factor(tokens)):
-                        text, _ = build_svg_diagram(variant, content, cw, pal, presentation=False, orientation=orient, bare=fn,
-                                                    fit_h=fh, label_scale=ls, text_factor=tf, ladder=None)
-                        with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as tf2:
-                            tf2.write(text)
-                            path = Path(tf2.name)
-                        try:
-                            d = _load_svg_drawing(path)
-                        finally:
-                            path.unlink(missing_ok=True)
-                        return d, min(cw / d.width, mh / d.height)
-                    svg_fl._rd_legacy = _legacy
+            if not presentation and not sgroup:
+                # v0.9.10: a page-glue fit may scale it down until its smallest text reaches 4.0pt (see _shrink_to_glue)
+                sizes_used = [float(v) for v in re.findall(r'font-size="([\d.]+)"', last_svg.get("text", ""))]
+                if sizes_used:
+                    drawn_min = min(sizes_used) * svg_fl.width / last_svg["width"]
+                    svg_fl._rd_min_scale = min(1.0, LABEL_MIN_PT / drawn_min)
             items = [svg_fl]
             if caption:
                 items.append(Spacer(1, 4))

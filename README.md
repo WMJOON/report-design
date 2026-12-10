@@ -256,7 +256,7 @@ center: 지속 자산화
 - `sample-process.md`: A4 2쪽 `process` 다이어그램 (담당 조직 lane, 데이터 칩, 검수 게이트, 개념 참조 `~이름`)
 - `sample-process-slides.md`: 16:9 3장 `process` 발표 자료 (표지, 레인 3개·단계 7개 `process` 다이어그램, 개념 참조 구조도)
 - `sample-landscape-diagrams.md`: A4 가로 3쪽 다이어그램 문서 (`process`, `architecture`, `compare`, `timeline`, `gantt`를 쪽마다 제목과 함께 배치)
-- `sample-label-scale.md`, `sample-label-scale-slides.md`: 다이어그램 라벨 배율(```` ```diagram tree label=85% ````) 100%·85%·70% 비교 가상 예시. 글자가 줄면 상자도 다시 계산되고, 4.0pt 아래로는 내려가지 않습니다(v0.9.9부터 모든 다이어그램이 70%까지 가능하고, 넘쳐서 v0.9.8 크기로 그린 process·matrix는 약 77% 이상, 오류가 가능한 최소값을 알려 줌)
+- `sample-label-scale.md`, `sample-label-scale-slides.md`: 다이어그램 라벨 배율(```` ```diagram tree label=85% ````) 100%·85%·70% 비교 가상 예시. 글자가 줄면 상자도 다시 계산되고, 4.0pt 아래로는 내려가지 않습니다(v0.9.9부터 모든 다이어그램이 70%까지 가능하고, 넘쳐서 맞춘 그림은 그 배율이 곱해지고 4pt 하한은 같음, 오류가 가능한 최소값을 알려 줌)
 - `sample-leader.md`, `sample-leader-slides.md`: 목차·그림 목록 점선 리더(`- 이름 {page=12}`)와 표 열 정렬(`|---:|`, `|:---:|`) 가상 예시. A4·가로·16:9, `columns 3` 칸 안 동작 포함
 - `sample-landscape-matrix.md`: A4 가로 1쪽 `matrix` 문서 (가상 요청 유형 12행 × 주문 단계 5열, 값별 색 칩·참조 표기·범례, [샘플 PDF](docs/samples/sample-landscape-matrix-a4.pdf))
 - `sample-concepts.md` + `sample-concepts.ttl`: A4 1쪽, 개념 TTL을 `concepts:`로 가리켜 `~이름` 노드에 라벨과 색 지정
@@ -269,7 +269,7 @@ center: 지속 자산화
 다이어그램은 [cathrynlavery/diagram-design](https://github.com/cathrynlavery/diagram-design)의 에디토리얼 원칙을 따릅니다.
 
 - 그림자와 그라데이션 없이 평평한 선과 면으로만 구조를 보여 줍니다. 노드 카드도 기본은 그림자 없이 테두리만 그리고(v0.9.5), 꼭 필요하면 ```` ```diagram tree shadow=on ````처럼 다이어그램마다 옅은 그림자를 켤 수 있습니다(SVG 다이어그램 process·matrix·architecture·schema 제외).
-- 다이어그램 글자는 레이아웃 본문 크기에서 정합니다(v0.9.9, 16:9는 v0.9.7부터). 노드 제목과 그룹 라벨은 본문(A4 8.9pt, 16:9 10.5pt), 부제와 연결선 라벨은 small(A4 7.6pt, 16:9 9pt), 캡션은 small의 8/9이고, 네이티브와 SVG, process와 matrix까지 같습니다. 이 크기가 최대이고, 그림이 쪽이나 칸을 벗어날 때만 줄입니다. 칸에 맞출 때 글자를 키우지 않고 간격만 늘립니다. process·matrix가 v0.9.8 기준 한도를 넘으면 v0.9.8 크기로 그리고, A4 SVG 그림이 제목과 떨어질 상황이면 어떤 글자도 v0.9.8 크기보다 작아지지 않는 만큼만 줄이고, 그래도 안 되면 v0.9.8 그림으로 그립니다.
+- 다이어그램 글자는 레이아웃 본문 크기에서 정합니다(v0.9.9, 16:9는 v0.9.7부터). 노드 제목과 그룹 라벨은 본문(A4 8.9pt, 16:9 10.5pt), 부제와 연결선 라벨은 small(A4 7.6pt, 16:9 9pt), 캡션은 small의 8/9이고, 네이티브와 SVG, process와 matrix까지 같습니다. 이 크기가 최대이고, 그림이 쪽이나 칸을 벗어날 때만 줄입니다. 칸에 맞출 때 글자를 키우지 않고 간격만 늘립니다. SVG 그림(architecture·schema·process·matrix)이 높이·줄 수·상자 폭 한도를 넘으면, 넘친 치수로 들어갈 배율(가용/필요)을 계산해 다시 그리고 다시 재서 확인합니다(최대 3회, v0.9.10). 가장 작은 글자가 4pt에 닿아도 안 들어갈 때만 오류이고, 필요한 배율과 대안을 알려 줍니다. A4 SVG 그림이 제목과 떨어질 상황이면 들어가는 비율만큼 줄입니다.
 - 목록 항목이 길어 줄이 바뀌면 둘째 줄부터 첫 글자 위치에서 시작합니다(hanging indent, v0.9.7). 번호는 오른쪽에 맞춰 `9.`와 `10.`의 본문 시작이 같습니다.
 - 강조색은 다이어그램마다 핵심 노드 1~2개에만 씁니다.
 - 외부 그림 없이 ReportLab 벡터와 Noto Sans KR로 직접 그려서, 인쇄해도 화면에서 봐도 선명합니다.

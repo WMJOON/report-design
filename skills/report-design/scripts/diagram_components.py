@@ -316,13 +316,21 @@ LABEL_SCALE_RANGE = (70, 100)
 LABEL_MIN_PT = 4.0
 
 
+class LabelFloorError(ValueError):
+    """Text below LABEL_MIN_PT (v0.9.10: carries min_pt and scale so a fit can stop at the floor)."""
+
+    def __init__(self, msg, min_pt, scale):
+        super().__init__(msg)
+        self.min_pt, self.scale = min_pt, scale
+
+
 def check_label_floor(min_pt, scale, what):
     """min_pt: the smallest text size at the requested scale. Raise when it is below LABEL_MIN_PT."""
     if min_pt < LABEL_MIN_PT - 1e-6:
         base = min_pt / scale
         need = math.ceil(LABEL_MIN_PT / base * 100 - 1e-9)
-        raise ValueError(f"{what}: label={round(scale * 100)}% makes the smallest text {min_pt:.2f}pt, below the "
-                         f"{LABEL_MIN_PT:.1f}pt floor (its 100% size is {base:.2f}pt); use label={need}% or more")
+        raise LabelFloorError(f"{what}: label={round(scale * 100)}% makes the smallest text {min_pt:.2f}pt, below the "
+                         f"{LABEL_MIN_PT:.1f}pt floor (its 100% size is {base:.2f}pt); use label={need}% or more", min_pt, scale)
 
 
 DIAGRAM_REF_BODY = 8.9  # A4 body size (pt) the diagram text ladder is tuned at
@@ -2562,8 +2570,8 @@ class DiagramFlowable(Flowable):
         }
 
     def _measure_tree_wrapped(self, inner_w, rc, root_w, card, per, g):
-        """wrap=on (v0.9.8): second-level nodes over the row limit go in two rows of `per` cards. Row 1 hangs off the
-        root's bus as before; the bus continues left into the frame margin and down to row 2 (one connected spine)."""
+        """wrap=on (v0.9.8): second-level nodes over the row limit go in two rows of up to `per` cards, each row centred under
+        the root. A spine drops from the root's centre through a gap of row 1 to row 2's bus (see _draw_tree_wrapped)."""
         l1 = self.data["root"]["children"]
         lim = DIAGRAM_LIMITS["presentation" if self.presentation else "document"]
         for i, n in enumerate(l1):  # two stacked rows: on 16:9 a child keeps <= 2 children (3 scale the slide to ~73%)
@@ -2574,7 +2582,10 @@ class DiagramFlowable(Flowable):
         w1 = (inner_w - g["gap"] * (per - 1)) / per
         w2 = w1 - g["indent"]
         rows, total = [], rc["h"]
-        for chunk in (l1[:per], l1[per:]):
+        # Row 1 takes `per` cards, except that an odd total puts the extra card in row 2 when that gives row 1 an even
+        # count (9 -> 4 + 5): the spine to row 2 then drops through row 1's centre gap. Card width still follows `per`.
+        split = per - 1 if per % 2 and len(l1) % 2 else per
+        for chunk in (l1[:split], l1[split:]):
             cards = [card(n, w1, False) for n in chunk]
             l1_h = max(c["h"] for c in cards)
             cols, col_h = [], 0.0
@@ -2647,14 +2658,20 @@ class DiagramFlowable(Flowable):
         rc = detail["root"]
         box(rc, x0 + (inner_w - detail["root_w"]) / 2.0, body_top, detail["root_w"], rc["h"], "root")
         y = body_top - rc["h"]
-        _draw_line(canvas, x0 + inner_w / 2.0, y, x0 + inner_w / 2.0, y - detail["v_gap"] / 2.0, dp["muted"], 0.8)
-        w1, spine = detail["w1"], x0 - self._pad_x / 2.0  # the spine runs in the frame margin, clear of the cards
+        cx = x0 + inner_w / 2.0
+        _draw_line(canvas, cx, y, cx, y - detail["v_gap"] / 2.0, dp["muted"], 0.8)
+        w1, slot = detail["w1"], detail["w1"] + detail["gap"]
+        # The spine drops from the root's centre to row 2 through a gap of row 1: the centre gap when row 1 has an even
+        # count (symmetric; an odd total is split so that it does). With an odd count (6 = 3 + 3, 10 = 5 + 5) the centre
+        # card is in the way, so it steps half a slot left along row 1's bus to the nearest gap. Each row is centred and its bus runs from its first to its last card centre.
+        spine = cx if len(detail["rows"][0]["l1"]) % 2 == 0 else cx - slot / 2.0
         prev_bus = None
         for row in detail["rows"]:
             bus_y, l1_top = y - detail["v_gap"] / 2.0, y - detail["v_gap"]
-            centers = [x0 + i * (w1 + detail["gap"]) + w1 / 2.0 for i in range(len(row["l1"]))]
-            right = max(centers[-1], x0 + inner_w / 2.0) if prev_bus is None else centers[-1]
-            _draw_line(canvas, spine, bus_y, right, bus_y, dp["muted"], 0.8)
+            n = len(row["l1"])
+            left = x0 + (inner_w - (n * w1 + (n - 1) * detail["gap"])) / 2.0
+            centers = [left + i * slot + w1 / 2.0 for i in range(n)]
+            _draw_line(canvas, centers[0], bus_y, centers[-1], bus_y, dp["muted"], 0.8)
             if prev_bus is not None:
                 _draw_line(canvas, spine, prev_bus, spine, bus_y, dp["muted"], 0.8)
             prev_bus = bus_y

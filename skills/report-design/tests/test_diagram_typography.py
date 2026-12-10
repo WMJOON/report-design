@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Diagram text ladder from the layout body / small sizes on every layout (v0.9.9; 16:9 only in v0.9.7-v0.9.8); height fit
-keeps text fixed (v0.9.7).
+keeps text fixed (v0.9.7); an overflowing SVG figure is fitted by a computed ratio (v0.9.10).
 
 Run: `.venv/bin/python tests/test_diagram_typography.py`.
 - every layout: node titles = body, group / zone = body, subtitles and edge labels = small, caption = small x 8/9, native and
@@ -100,7 +100,15 @@ check("SVG 16:9 process node title = 10.5pt (v0.9.9: no exception)", sz(p16, "�
 check("SVG 16:9 process subtitle = 9pt", sz(p16, "문의 정리") == 9.0, sz(p16, "문의 정리"))
 pa4 = sd.build_svg_diagram("process", PROC_SMALL, 500, PAL, False, text_factor=1.0, ladder=LA4)[0]
 check("SVG A4 process node title = 8.9pt, subtitle = 7.6pt", (sz(pa4, "요청 접수"), sz(pa4, "문의 정리")) == (8.9, 7.6), (sz(pa4, "요청 접수"), sz(pa4, "문의 정리")))
-check("render falls back to v0.9.8 sizes only on overflow errors", all(m in " ".join(rm.LEGACY_OVERFLOW_ERRORS) for m in ("at full size", "the lane grid is")))
+check("v0.9.10: no v0.9.8-size fallback left (ratio fit instead)", not hasattr(rm, "LEGACY_OVERFLOW_ERRORS") and rm.SVG_FIT_PASSES == 3)
+MATRIX_BODY = re.search(r"```diagram matrix\n(.*?)```", (SK / "examples" / "sample-columns-grid.md").read_text(encoding="utf-8"), re.S).group(1)
+try:
+    sd.build_svg_diagram("matrix", MATRIX_BODY, 600, PAL, presentation=True, text_factor=tf, ladder=L)
+    check("16:9 10x6 matrix overflows at body size (SvgOverflow carries need / avail)", False, "no overflow")
+except sd.SvgOverflow as exc:
+    check("16:9 10x6 matrix overflows at body size (SvgOverflow carries need / avail)", exc.need > exc.avail > 0, (exc.need, exc.avail))
+m_fit = sd.build_svg_diagram("matrix", MATRIX_BODY, 600, PAL, presentation=True, text_factor=tf, ladder=L, fit_scale=0.8)[0]
+check("fit_scale multiplies the ladder (matrix row name 10.5 x 0.8 = 8.4pt)", abs(max(fs(m_fit)) - 8.4) < 1e-6, max(fs(m_fit)))
 
 # ---- 3b. architecture / schema fill a taller cell by row gaps (at most 2x) -------------------------------------------------
 ARCH3 = ARCH + "- 결제 | 승인 | 1,2\n- 정산 | 대금 | 1,3\n"
@@ -169,13 +177,14 @@ last = {}
 
 
 def build(variant, body, width, *a, **k):
-    last.update(variant=variant, width=width)
-    return orig_build(variant, body, width, *a, **k)
+    out = orig_build(variant, body, width, *a, **k)
+    last.update(variant=variant, width=width, top=max(float(x) for x in re.findall(r'font-size="([\d.]+)"', out[0])))
+    return out
 
 
 def init(self, d, w, hh):
     orig_init(self, d, w, hh)
-    drawn.append((last["variant"], last["width"], w))
+    drawn.append((last["variant"], last["width"], w, last["top"] * w / last["width"]))  # largest text as drawn (pt)
 
 
 def render(md, expect_error=None):
@@ -198,13 +207,63 @@ GRID = (SK / "examples" / "sample-columns-grid.md").read_text(encoding="utf-8")
 drawn.clear()
 err = render(GRID)
 check("columns grid sample renders", err == "", err)
-check("no SVG figure is scaled up (drawn width <= layout width)", drawn and all(w <= lw + 0.01 for _, lw, w in drawn), drawn)
-cell_ws = {round(w, 1) for _, _, w in drawn}
+check("no SVG figure is scaled up (drawn width <= layout width)", drawn and all(w <= lw + 0.01 for _, lw, w, _t in drawn), drawn)
+cell_ws = {round(w, 1) for _, _, w, _t in drawn}
+# v0.9.10: the overflowing 4-lane process and 10x6 matrix in the 6-of-10 cell are fitted by ratio, not drawn at v0.9.8 sizes
+# v0.9.9 drew them at v0.9.8 text, scaled to the cell: largest text 7.25pt (process) and 6.2pt (matrix) as drawn
+for var, old in (("process", 7.25), ("matrix", 6.2)):
+    tops = [t for v, _, _, t in drawn if v == var]
+    check(f"columns grid 16:9 {var}: largest text as drawn above v0.9.9 ({old}pt), at most body 10.5pt",
+          bool(tops) and all(old < t <= 10.5 + 1e-6 for t in tops), tops)
 check("every SVG figure spans its cell (no narrower figure)", len(cell_ws) == 1, drawn)
-saved_min = rm.PROCESS_MIN_FIT
-rm.PROCESS_MIN_FIT = 0.99  # the 4-lane sample needs ~90%: force the error path
+saved_passes = rm.SVG_FIT_PASSES
+rm.SVG_FIT_PASSES = 0  # no ratio step allowed: the overflowing figures must stop with the fit error
 err = render(GRID)
-rm.PROCESS_MIN_FIT = saved_min
-check("a process that would shrink below the limit is a clear error", "diagram(process)" in err and "Use fewer lanes or a wider cell" in err, err)
+rm.SVG_FIT_PASSES = saved_passes
+check("an overflow that cannot be fitted is a clear error (space, needed scale, alternatives)",
+      "does not fit its" in err and "needs about" in err and "wider cell" in err, err)
+
+# label=NN% x fit scale, 4.0pt floor kept (v0.9.10)
+GRID_L = GRID.replace("```diagram matrix\n", "```diagram matrix label=80%\n", 1)
+drawn.clear()
+err = render(GRID_L)
+check("label=80% matrix in the cell still renders (label x fit)", err == "", err)
+mins = []
+orig_b2 = rm.build_svg_diagram
+
+
+def build_min(variant, body, width, *a, **k):
+    out = orig_b2(variant, body, width, *a, **k)
+    if variant == "matrix":
+        mins.append(min(float(x) for x in re.findall(r'font-size="([\d.]+)"', out[0])))
+    return out
+
+
+rm.build_svg_diagram = build_min
+try:
+    sys.argv, saved = ["r"], sys.argv
+    d = Path(tempfile.mkdtemp())
+    (d / "t.md").write_text(GRID_L, encoding="utf-8")
+    sys.argv = ["render_md.py", "-i", str(d / "t.md"), "-o", str(d / "o.pdf"), "--layout", "slide"]
+    rm.main()
+finally:
+    rm.build_svg_diagram, sys.argv = orig_b2, saved
+check("label x fit: the matrix layout text never goes below 4.0pt", mins and min(mins) >= 4.0 - 1e-6, mins)
+LONG = "가상의 아주 긴 설명 " * 30
+BAD = f"""# 바닥
+
+```diagram process
+eyebrow: P
+lanes: CUS=고객 | OPS=운영팀
+steps: 요청 | 정리 | 출시
+- CUS | 1 | 요청 접수 | {LONG}
+- OPS | 2 | 요구 정리 | 명세 작성
+- OPS | 3 | 출시 | 배포
+- CUS,1 > OPS,2
+- OPS,2 > OPS,3
+```
+"""
+err = render(BAD)
+check("a text that needs less than the 4.0pt floor is an error naming the floor", "does not fit its" in err and "4.0pt" in err, err)
 
 sys.exit(1 if fails else 0)

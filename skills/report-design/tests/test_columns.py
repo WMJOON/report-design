@@ -351,7 +351,8 @@ for label, head in (("plain slide", None), ("4/6 cell bare=all", "columns 2 4/6 
     sc = svg_scale(matrix_tall(9), head)
     check(f"matrix 9 wrapped rows ({label}): text keeps >= {MIN_SCALE:.0%} of the nominal size", bool(sc) and min(sc) >= MIN_SCALE, str(sc))
 sc = svg_scale(matrix_tall(0))
-check("matrix that already fit (<= 280pt) is drawn at exactly nominal size, as before", bool(sc) and abs(sc[0] - 1.0) < 1e-3, str(sc))
+# v0.9.9 drew this one at its v0.9.8 text (1:1); since v0.9.10 it keeps body-size text and is only scaled to the slide height
+check("matrix that fit at the v0.9.8 size is drawn at >= 95% of body-size text, never scaled up", bool(sc) and 0.95 <= sc[0] <= 1.0 + 1e-3, str(sc))
 
 
 
