@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""16:9 diagram text ladder from the layout body / small sizes; height fit keeps text fixed (v0.9.7).
+"""Diagram text ladder from the layout body / small sizes on every layout (v0.9.9; 16:9 only in v0.9.7-v0.9.8); height fit
+keeps text fixed (v0.9.7).
 
 Run: `.venv/bin/python tests/test_diagram_typography.py`.
-- 16:9: node titles = body, group / zone = body, subtitles and edge labels = small, caption = small x 8/9 (native and SVG
-  architecture / schema); A4 and A4 landscape unchanged. process text = A4 x body / 8.9, matrix keeps A4 text (dense grids)
+- every layout: node titles = body, group / zone = body, subtitles and edge labels = small, caption = small x 8/9, native and
+  SVG (architecture, schema, process, matrix): A4 / A4 landscape 8.9 / 8.9 / 7.6 / 6.76, 16:9 10.5 / 10.5 / 9 / 8
 - architecture / schema fill a taller height-fit cell by widening row gaps (at most doubled)
 - in a height-fit cell an SVG figure is never scaled up; when it must shrink it is laid out wider so it still spans the cell
 - a slide process absorbs height differences in its lane padding (4..36pt) before any scaling; below 85% it is an error
@@ -37,6 +38,9 @@ PAL = dict(tok["slide"]["diagram_palette"], viz=tok["slide"].get("viz_palette", 
 L = dc.slide_ladder(tok["slide"])
 check("16:9 ladder = body 10.5 / zone 10.5 / small 9 / caption 8", L == {"title": 10.5, "zone": 10.5, "body": 9.0, "caption": 8.0}, L)
 check("no typography -> no ladder (A4 ladder used)", dc.slide_ladder({}) is None)
+A4L = {"title": 8.9, "zone": 8.9, "body": 7.6, "caption": 7.6 * 8 / 9}
+for lay in ("document", "landscape"):
+    check(f"{lay} ladder = body 8.9 / zone 8.9 / small 7.6 / caption 6.76 (v0.9.9)", dc.layout_ladder(tok[lay]) == A4L, dc.layout_ladder(tok[lay]))
 check("A4 text factor is exactly 1.0 (process text)", dc.diagram_text_factor(tok["document"]) == 1.0)
 check("A4 landscape text factor is exactly 1.0", dc.diagram_text_factor(tok["landscape"]) == 1.0)
 tf = dc.diagram_text_factor(tok["slide"])
@@ -44,9 +48,16 @@ tf = dc.diagram_text_factor(tok["slide"])
 # ---- 2. native: A4 unchanged, 16:9 roles on the ladder -------------------------------------------------------------------
 dp = tok["slide"]["diagram_palette"]
 a4_old, a4_new = dc._diagram_styles(dp, False), dc.diagram_styles_for(dp, False, 1.0, tok["document"])
-check("native A4 sizes identical to v0.9.6", all(a4_old[k].fontSize == a4_new[k].fontSize and a4_old[k].leading == a4_new[k].leading for k in a4_old))
 x_old, x_new = dc._ext_styles(dp, False), dc.ext_styles_for(dp, False, 1.0, tok["document"])
-check("native A4 extended sizes identical to v0.9.6", all(x_old[k].fontSize == x_new[k].fontSize for k in x_old))
+check("no tokens -> the old fixed A4 ladder", all(a4_old[k].fontSize == v.fontSize for k, v in dc.diagram_styles_for(dp, False).items()))
+for lay in ("document", "landscape"):
+    na = dc.diagram_styles_for(dp, False, 1.0, tok[lay])
+    xa = dc.ext_styles_for(dp, False, 1.0, tok[lay])
+    for role, want in (("node_title", 8.9), ("zone_title", 8.9), ("node_body", 7.6), ("caption", 7.6 * 8 / 9)):
+        check(f"native {lay} {role} = {want:.2f}pt (v0.9.9: body / small)", abs(na[role].fontSize - want) < 1e-9, na[role].fontSize)
+    check(f"native {lay} extended title = 8.9pt, body = 7.6pt", abs(xa["title"].fontSize - 8.9) < 1e-9 and abs(xa["body"].fontSize - 7.6) < 1e-9,
+          (xa["title"].fontSize, xa["body"].fontSize))
+    check(f"native {lay} title never above body", max(st.fontSize for st in na.values()) <= 8.9 + 1e-9 and max(st.fontSize for st in xa.values()) <= 8.9 + 1e-9)
 sl = dc.diagram_styles_for(dp, True, 1.0, tok["slide"])
 xs = dc.ext_styles_for(dp, True, 1.0, tok["slide"])
 for role, want in (("node_title", 10.5), ("zone_title", 10.5), ("node_body", 9.0), ("caption", 8.0)):
@@ -59,18 +70,37 @@ check("all native 16:9 roles defined in the ladder map", set(dc.NATIVE_LADDER) =
 
 # ---- 3. SVG -------------------------------------------------------------------------------------------------------------
 ARCH = "eyebrow: A\n- group 채널 | 1\n- 고객 앱 | 주문 요청 | 1,1\n- 주문 API | 요청 검증 | 2,1\n- 고객 앱 > 주문 API | 주문\n"
-legacy = sd.build_svg_diagram("architecture", ARCH, 400, PAL, presentation=False)[0]
-check("SVG A4 output identical (ladder ignored off slides)", sd.build_svg_diagram("architecture", ARCH, 400, PAL, False, text_factor=1.0, ladder=L)[0] == legacy)
+LA4 = dc.layout_ladder(tok["document"])
+svga4 = sd.build_svg_diagram("architecture", ARCH, 400, PAL, False, text_factor=1.0, ladder=LA4)[0]
 svg16 = sd.build_svg_diagram("architecture", ARCH, 800, PAL, presentation=True, text_factor=tf, ladder=L)[0]
 sz = lambda svg, t: float(re.search(rf'font-size="([\d.]+)"[^>]*>{t}<', svg).group(1))  # noqa: E731
 check("SVG 16:9 node title = 10.5pt (same as native)", sz(svg16, "고객 앱") == 10.5, sz(svg16, "고객 앱"))
 check("SVG 16:9 subtitle = 9pt", sz(svg16, "주문 요청") == 9.0, sz(svg16, "주문 요청"))
 check("SVG 16:9 edge label = 9pt", sz(svg16, "주문") == 9.0, sz(svg16, "주문"))
 check("SVG 16:9 group label = 10.5pt", re.search(r'font-size="10.50"[^>]*>채널<', svg16) is not None)
-MATRIX_BODY = re.search(r"```diagram matrix\n(.*?)```", (SK / "examples" / "sample-columns-grid.md").read_text(encoding="utf-8"), re.S).group(1)
-m_new = sd.build_svg_diagram("matrix", MATRIX_BODY, 600, PAL, presentation=True, text_factor=tf, ladder=L)[0]
-m_old = sd.build_svg_diagram("matrix", MATRIX_BODY, 600, PAL, presentation=True)[0]
-check("SVG 16:9 matrix keeps A4 text (exception)", m_new == m_old)
+check("SVG A4 node title = 8.9pt (v0.9.9)", sz(svga4, "고객 앱") == 8.9, sz(svga4, "고객 앱"))
+check("SVG A4 subtitle = 7.6pt", sz(svga4, "주문 요청") == 7.6, sz(svga4, "주문 요청"))
+check("SVG A4 edge label = 7.6pt", sz(svga4, "주문") == 7.6, sz(svga4, "주문"))
+check("SVG A4 group label = 8.9pt", re.search(r'font-size="8.90"[^>]*>채널<', svga4) is not None)
+fs = lambda svg: [float(x) for x in re.findall(r'font-size="([\d.]+)"', svg)]  # noqa: E731
+MATRIX_SMALL = "eyebrow: M\ncols: 주문 | 배송\nvalues: OK=가능 @green | NO=불가 @amber\nrow: R1 | 접수\nrow: R2 | 처리\n- R1 | 1 | OK\n- R2 | 2 | NO\n"
+try:
+    m16 = sd.build_svg_diagram("matrix", MATRIX_SMALL, 800, PAL, presentation=True, text_factor=tf, ladder=L)[0]
+    check("SVG 16:9 matrix: largest text = 10.5pt (v0.9.9: no exception)", max(fs(m16)) == 10.5, sorted(set(fs(m16))))
+    check("SVG 16:9 matrix row name = 10.5pt (the row title = body)", sz(m16, "접수") == 10.5, sz(m16, "접수"))
+    ma4 = sd.build_svg_diagram("matrix", MATRIX_SMALL, 500, PAL, presentation=False, text_factor=1.0, ladder=LA4)[0]
+    check("SVG A4 matrix: largest text = 8.9pt", max(fs(ma4)) == 8.9, sorted(set(fs(ma4))))
+    check("SVG A4 matrix row name = 8.9pt", sz(ma4, "접수") == 8.9, sz(ma4, "접수"))
+except sd.SvgDiagramError as exc:
+    check("SVG matrix (small body) builds", False, exc)
+p16 = sd.build_svg_diagram("process", PROC_SMALL, 860, PAL, True, text_factor=tf, ladder=L)[0] if (PROC_SMALL := (
+    "eyebrow: P\nlanes: CUS=고객 | OPS=운영팀\nsteps: 요청 | 정리 | 출시\n- CUS | 1 | 요청 접수 | 문의 정리\n- OPS | 2 | 요구 정리 | 명세 작성\n"
+    "- OPS | 3 | 출시 | 배포\n- CUS,1 > OPS,2\n- OPS,2 > OPS,3\n")) else ""
+check("SVG 16:9 process node title = 10.5pt (v0.9.9: no exception)", sz(p16, "요청 접수") == 10.5, sz(p16, "요청 접수"))
+check("SVG 16:9 process subtitle = 9pt", sz(p16, "문의 정리") == 9.0, sz(p16, "문의 정리"))
+pa4 = sd.build_svg_diagram("process", PROC_SMALL, 500, PAL, False, text_factor=1.0, ladder=LA4)[0]
+check("SVG A4 process node title = 8.9pt, subtitle = 7.6pt", (sz(pa4, "요청 접수"), sz(pa4, "문의 정리")) == (8.9, 7.6), (sz(pa4, "요청 접수"), sz(pa4, "문의 정리")))
+check("render falls back to v0.9.8 sizes only on overflow errors", all(m in " ".join(rm.LEGACY_OVERFLOW_ERRORS) for m in ("at full size", "the lane grid is")))
 
 # ---- 3b. architecture / schema fill a taller cell by row gaps (at most 2x) -------------------------------------------------
 ARCH3 = ARCH + "- 결제 | 승인 | 1,2\n- 정산 | 대금 | 1,3\n"

@@ -51,7 +51,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 from ttl_loader import load_concepts, load_design_system
-from svg_diagrams import PROCESS_MIN_LANE_PAD, SVG_DIAGRAM_VARIANTS, build_svg_diagram
+from svg_diagrams import DOC_SIZES as SVG_DOC_SIZES, SVG_LADDER, VARIANT_LADDER, ladder_sizes as svg_ladder_sizes, PROCESS_MIN_LANE_PAD, SVG_DIAGRAM_VARIANTS, build_svg_diagram
 
 
 WIDESCREEN = (13.333 * 72, 7.5 * 72)
@@ -1414,6 +1414,38 @@ def _flow_height(flowables, width, avail_h):
     return total
 
 
+def _shrink_to_glue(group, extra, width, page_h, target=None):
+    """v0.9.9: an A4 SVG figure drawn at the layout ladder (title = body) can be a little taller than the v0.9.8 one, so a
+    heading + description + figure group that used to fit a page no longer does and the figure would leave its heading
+    behind. Scale the figure down just enough to fit (centred), but no text below its v0.9.8 size (_rd_min_scale)."""
+    svgs = [f for f in extra if isinstance(f, SvgFlowable) and getattr(f, "_rd_min_scale", 1.0) < 1.0]
+    if len(svgs) != 1:
+        return False
+    svg = svgs[0]
+    target = page_h * GLUE_FILL_LIMIT if target is None else target
+    over = _flow_height(group + extra, width, page_h) - target
+    s = (svg.height - over - 0.5) / svg.height
+    if s >= 1.0:
+        return False
+    if s >= svg._rd_min_scale:
+        svg.width, svg.height = svg.width * s, svg.height * s
+        svg.hAlign = "CENTER"
+        print(f"diagram: scaled to {s:.0%} to stay with its heading (v0.9.9)", file=sys.stderr)
+        return True
+    # Still too tall: draw it as v0.9.8 did (its text sizes and fit) when that version fits with its heading.
+    legacy = getattr(svg, "_rd_legacy", None)
+    if legacy is None:
+        return False
+    keep = (svg.drawing, svg.width, svg.height)
+    d, sc = legacy()
+    svg.drawing, svg.width, svg.height = d, d.width * sc, d.height * sc
+    if _flow_height(group + extra, width, page_h) <= target:
+        print("diagram: drawn at v0.9.8 text sizes to stay with its heading (v0.9.9)", file=sys.stderr)
+        return True
+    svg.drawing, svg.width, svg.height = keep
+    return False
+
+
 def _glue_headings(story, glue_figures=False, width=None, page_h=None):
     """Merge each run of heading flowables with the next block into one KeepTogether.
 
@@ -1449,7 +1481,20 @@ def _glue_headings(story, glue_figures=False, width=None, page_h=None):
                     extra = ([spacer] if spacer is not None else []) + (fig._content if isinstance(fig, KeepTogether) else [fig])
                     # Only glue when the whole group leaves clear room on a page; a group that fills (or
                     # overflows) the page would leave a mostly empty page or an orphan one (v0.8.0 behaviour).
-                    if width is None or page_h is None or _flow_height(group + extra, width, page_h) <= page_h * GLUE_FILL_LIMIT:
+                    # v0.9.9: while everything before still fits page 1 (no page break yet), the group lands under it and
+                    # has only the rest of page 1; try shrinking (or the v0.9.8 drawing) for that space first.
+                    first = (width is not None and page_h is not None
+                             and not any(isinstance(o, (PageBreak, KeepTogether)) for o in out))  # the first group only
+                    room = page_h - _flow_height(out, width, page_h) if first else 0.0
+                    first = first and 0.0 < room < page_h * GLUE_FILL_LIMIT
+                    if first and _flow_height(out + group + extra, width, page_h) > page_h - 4.0 \
+                            and _shrink_to_glue(out + group, extra, width, page_h, page_h - 4.0):
+                        group.extend(extra)
+                        i = j + 1
+                    elif width is None or page_h is None or _flow_height(group + extra, width, page_h) <= page_h * GLUE_FILL_LIMIT:
+                        group.extend(extra)
+                        i = j + 1
+                    elif _shrink_to_glue(group, extra, width, page_h):
                         group.extend(extra)
                         i = j + 1
         out.append(KeepTogether(group))
@@ -1809,6 +1854,8 @@ def _list_paragraphs(blk, body, link_color):
     return out
 
 
+# v0.9.9: overflow errors of the dense grids after which process / matrix are drawn again at their v0.9.8 text sizes
+LEGACY_OVERFLOW_ERRORS = ("at full size", "needs more than 2 lines", "the lane grid is")
 PROCESS_MIN_FIT = 0.85  # v0.9.7: a slide process may be scaled down to 85% after its lane padding is used up; below that it is an error
 
 
@@ -2130,12 +2177,13 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             sgroup = blk.get("scale_group")  # v0.9.8 group=<key> / scale=fixed: one scale for the whole group (issue #3)
             sgroups = tokens.get("_scale_groups")
 
+            legacy_text = False
             def _load(width_pt):
                 text, cap = build_svg_diagram(blk["variant"], blk["content"], width_pt, pal, presentation=presentation,
                                               orientation=orient, bare=frame_none,
                                               fit_h=(max_h - 34.0) if fig_max_h else None,
                                               label_scale=blk.get("label_scale", 1.0), text_factor=diagram_text_factor(tokens),
-                                              ladder=slide_ladder(tokens) if presentation else None,
+                                              ladder=None if legacy_text else slide_ladder(tokens),
                                               stretch_h=stretch_h * width_pt / content_width if stretch_h else None,
                                               proc_fit=(proc_fit[0] * width_pt / content_width, proc_fit[1]) if proc_fit else None)
                 with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as tf:
@@ -2147,63 +2195,98 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 finally:
                     path.unlink(missing_ok=True)
 
-            max_h = (frame_height * 0.78) if presentation else (frame_height * 0.9)
-            if fig_max_h:
-                max_h = fig_max_h
-            elif presentation and blk["variant"] == "matrix" and slide_header_h:
-                # v0.9.3: a slide matrix may be up to 340pt tall (svg_diagrams.MATRIX_LIMITS); give it the whole body under the
-                # headline so a tall one is scaled down to ~92% at most instead of the 0.78-of-frame box (~84%).
-                max_h = max(max_h, frame_height - slide_header_h - 16.0)
-            proc_fit = None
-            stretch_h = None
-            drawing, caption = _load(content_width)
-            if presentation and caption and blk["variant"] in ("process", "matrix"):
-                max_h -= 34.0  # a lane x step grid is tall: leave room for the caption line under it
-            if presentation and blk["variant"] == "process":
-                # v0.9.7: fit the lane grid to the available height by its lane padding (text keeps its size); stretch only in
-                # a height-fit cell. svglib reads SVG units as px, so the drawn height at the text width is height * width ratio.
-                h_pt = drawing.height * (content_width / drawing.width)
-                # a full-width slide also holds the headline and lead, so keep 6pt in hand there (the slide fit would shrink it)
-                target = max_h if fig_max_h else max_h - 6.0
-                if h_pt > target + 0.5 or (fig_max_h and h_pt < target - 0.5):
-                    proc_fit = (target, bool(fig_max_h))
+            # v0.9.9: text comes from the layout ladder (title = body). process and matrix limits were tuned at the smaller
+            # v0.9.8 text, so a grid that no longer fits (height limit, 2-line description, 85% floor) is drawn once more at its
+            # v0.9.8 sizes; only when that also fails is it an error (same accepted inputs and messages as v0.9.8).
+            legacy_tries = (False, True) if blk["variant"] in ("process", "matrix") else (False,)
+            for legacy_text in legacy_tries:
+                try:
+                    max_h = (frame_height * 0.78) if presentation else (frame_height * 0.9)
+                    if fig_max_h:
+                        max_h = fig_max_h
+                    elif presentation and blk["variant"] == "matrix" and slide_header_h:
+                        # v0.9.3: a slide matrix may be up to 340pt tall (svg_diagrams.MATRIX_LIMITS); give it the whole body under the
+                        # headline so a tall one is scaled down to ~92% at most instead of the 0.78-of-frame box (~84%).
+                        max_h = max(max_h, frame_height - slide_header_h - 16.0)
+                    proc_fit = None
+                    stretch_h = None
                     drawing, caption = _load(content_width)
-            if presentation and fig_max_h and blk["variant"] in ("architecture", "schema") and not sgroup:
-                # v0.9.7 (16:9 only): fill a taller height-fit cell by widening the row gaps (text keeps its size; see build_svg_diagram)
-                if drawing.height * (content_width / drawing.width) < max_h - 0.5:
-                    stretch_h = max_h
-                    drawing, caption = _load(content_width)
-            # v0.9.7: no height-fit upscaling. Until v0.9.6 a figure in a height-fit cell was laid out narrower and scaled up
-            # (up to 1.5x), so its text grew and differed from slide to slide. Now text keeps its layout size; the figure is laid
-            # out at the cell width and only scaled down when it is taller than the cell (same as before).
-            # svglib reads unitless SVG sizes as px (x0.75); scale back so 1 SVG unit = 1pt at the text width.
-            scale = min(content_width / drawing.width, max_h / drawing.height)
-            fit = scale / (content_width / drawing.width)  # 1.0 = drawn at layout size; < 1 = scaled down to the height
-            if presentation and fit < 0.995:
-                # v0.9.7: a figure scaled down to the height used to come out narrower than its cell. Lay it out wider
-                # (cell width / fit) so the scaled-down figure spans the full width; wider rows wrap less, so repeat a few times.
-                lay_w = content_width
-                for _ in range(3):
-                    lay_w = lay_w / fit
-                    d2, c2 = _load(lay_w)
-                    f2 = min(1.0, max_h / (d2.height * (content_width / d2.width)))
-                    drawing, caption = d2, c2
-                    if f2 > 0.995:
-                        break
-                    fit = f2
-                scale = min(content_width / drawing.width, max_h / drawing.height)
-                fit = content_width / lay_w * min(1.0, max_h / (drawing.height * (content_width / drawing.width)))
-            if sgroup and sgroups is not None:
-                drawing, caption, scale = _apply_scale_group(sgroup, sgroups, blk, drawing, caption, scale, content_width, max_h,
-                                                             _load, last_svg)
-            if presentation and blk["variant"] == "process" and fit < PROCESS_MIN_FIT:
-                raise ValueError(
-                    f"diagram(process): the lane grid is {1 / fit:.2f}x the available height even with {PROCESS_MIN_LANE_PAD:g}pt lane "
-                    f"padding; drawing it would shrink its text to {fit:.0%} (limit {PROCESS_MIN_FIT:.0%}). Use fewer lanes or a wider cell, "
-                    f"or shorten descriptions to one line")
+                    if presentation and caption and blk["variant"] in ("process", "matrix"):
+                        max_h -= 34.0  # a lane x step grid is tall: leave room for the caption line under it
+                    if presentation and blk["variant"] == "process":
+                        # v0.9.7: fit the lane grid to the available height by its lane padding (text keeps its size); stretch only in
+                        # a height-fit cell. svglib reads SVG units as px, so the drawn height at the text width is height * width ratio.
+                        h_pt = drawing.height * (content_width / drawing.width)
+                        # a full-width slide also holds the headline and lead, so keep 6pt in hand there (the slide fit would shrink it)
+                        target = max_h if fig_max_h else max_h - 6.0
+                        if h_pt > target + 0.5 or (fig_max_h and h_pt < target - 0.5):
+                            proc_fit = (target, bool(fig_max_h))
+                            drawing, caption = _load(content_width)
+                    if presentation and fig_max_h and blk["variant"] in ("architecture", "schema") and not sgroup:
+                        # v0.9.7 (16:9 only): fill a taller height-fit cell by widening the row gaps (text keeps its size; see build_svg_diagram)
+                        if drawing.height * (content_width / drawing.width) < max_h - 0.5:
+                            stretch_h = max_h
+                            drawing, caption = _load(content_width)
+                    # v0.9.7: no height-fit upscaling. Until v0.9.6 a figure in a height-fit cell was laid out narrower and scaled up
+                    # (up to 1.5x), so its text grew and differed from slide to slide. Now text keeps its layout size; the figure is laid
+                    # out at the cell width and only scaled down when it is taller than the cell (same as before).
+                    # svglib reads unitless SVG sizes as px (x0.75); scale back so 1 SVG unit = 1pt at the text width.
+                    scale = min(content_width / drawing.width, max_h / drawing.height)
+                    fit = scale / (content_width / drawing.width)  # 1.0 = drawn at layout size; < 1 = scaled down to the height
+                    if presentation and fit < 0.995:
+                        # v0.9.7: a figure scaled down to the height used to come out narrower than its cell. Lay it out wider
+                        # (cell width / fit) so the scaled-down figure spans the full width; wider rows wrap less, so repeat a few times.
+                        lay_w = content_width
+                        for _ in range(3):
+                            lay_w = lay_w / fit
+                            d2, c2 = _load(lay_w)
+                            f2 = min(1.0, max_h / (d2.height * (content_width / d2.width)))
+                            drawing, caption = d2, c2
+                            if f2 > 0.995:
+                                break
+                            fit = f2
+                        scale = min(content_width / drawing.width, max_h / drawing.height)
+                        fit = content_width / lay_w * min(1.0, max_h / (drawing.height * (content_width / drawing.width)))
+                    if sgroup and sgroups is not None:
+                        drawing, caption, scale = _apply_scale_group(sgroup, sgroups, blk, drawing, caption, scale, content_width, max_h,
+                                                                     _load, last_svg)
+                    if presentation and blk["variant"] == "process" and fit < PROCESS_MIN_FIT:
+                        raise ValueError(
+                            f"diagram(process): the lane grid is {1 / fit:.2f}x the available height even with {PROCESS_MIN_LANE_PAD:g}pt lane "
+                            f"padding; drawing it would shrink its text to {fit:.0%} (limit {PROCESS_MIN_FIT:.0%}). Use fewer lanes or a wider cell, "
+                            f"or shorten descriptions to one line")
+                except ValueError as exc:
+                    if legacy_text or len(legacy_tries) == 1 or not any(m in str(exc) for m in LEGACY_OVERFLOW_ERRORS):
+                        raise
+                    print(f"diagram({blk['variant']}): does not fit at body-size text; drawn at v0.9.8 text sizes (v0.9.9)",
+                          file=sys.stderr)
+                    continue
+                break
             svg_fl = SvgFlowable(drawing, drawing.width * scale, drawing.height * scale)
             svg_fl._rd_center = bare_diagrams  # a cell without a card: centre the figure when it is narrower than the cell
             svg_fl._rd_scale_group = sgroup
+            if not presentation and not legacy_text and not sgroup:
+                # v0.9.9: a page-glue fit may scale it down, no text below its v0.9.8 size (see _shrink_to_glue)
+                lad = slide_ladder(tokens)
+                if lad:
+                    # no text below its v0.9.8 size: the largest old/new ratio over the roles of this variant
+                    new_sz = svg_ladder_sizes(lad, VARIANT_LADDER.get(blk["variant"], SVG_LADDER), blk.get("label_scale", 1.0))
+                    svg_fl._rd_min_scale = min(1.0, max(SVG_DOC_SIZES[r] * blk.get("label_scale", 1.0) / new_sz[r] for r in new_sz))
+
+                    def _legacy(variant=blk["variant"], content=blk["content"], ls=blk.get("label_scale", 1.0), cw=content_width,
+                                mh=max_h, fh=(max_h - 34.0) if fig_max_h else None, fn=frame_none, pal=pal, orient=orient,
+                                tf=diagram_text_factor(tokens)):
+                        text, _ = build_svg_diagram(variant, content, cw, pal, presentation=False, orientation=orient, bare=fn,
+                                                    fit_h=fh, label_scale=ls, text_factor=tf, ladder=None)
+                        with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as tf2:
+                            tf2.write(text)
+                            path = Path(tf2.name)
+                        try:
+                            d = _load_svg_drawing(path)
+                        finally:
+                            path.unlink(missing_ok=True)
+                        return d, min(cw / d.width, mh / d.height)
+                    svg_fl._rd_legacy = _legacy
             items = [svg_fl]
             if caption:
                 items.append(Spacer(1, 4))

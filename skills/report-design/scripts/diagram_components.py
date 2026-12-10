@@ -329,19 +329,20 @@ DIAGRAM_REF_BODY = 8.9  # A4 body size (pt) the diagram text ladder is tuned at
 
 
 def diagram_text_factor(tokens):
-    """Layout body / 8.9 (A4 and A4 landscape exactly 1.0, 16:9 10.5pt body -> 1.18). v0.9.7: used for 16:9 `process` text
-    (a dense grid, so it keeps its A4 hierarchy scaled to the body instead of the slide ladder, see slide_ladder). Until v0.9.6
-    slides used a fixed 1.35 for native and 1.45 for SVG diagram text."""
+    """Layout body / 8.9 (A4 and A4 landscape 1.0, 16:9 1.18). Until v0.9.8 it sized 16:9 `process` text; since v0.9.9 every
+    layout uses layout_ladder and this is only the fallback for callers without a ladder."""
     try:
         return float(tokens["typography"]["body"]["size"]) / DIAGRAM_REF_BODY
     except (KeyError, TypeError, ValueError):
         return 1.0
 
 
-def slide_ladder(tokens):
-    """16:9 diagram text targets (pt) from the layout's typography (v0.9.7): node titles = body, group / zone labels = body,
-    node subtitles and edge labels = small, captions = small x 8/9 (10.5 / 10.5 / 9 / 8 on the 16:9 layout). None when the
-    layout has no body/small sizes (the A4 ladder is then used)."""
+def layout_ladder(tokens):
+    """Diagram text targets (pt) from the layout's typography, on every layout (v0.9.9; 16:9 only in v0.9.7-v0.9.8):
+    node titles = body, group / zone labels = body, node subtitles and edge labels = small, captions = small x 8/9
+    (16:9 10.5 / 10.5 / 9 / 8, A4 and A4 landscape 8.9 / 8.9 / 7.6 / 6.76). These are the largest sizes: a figure that
+    does not fit its page or cell is scaled down, never up. None when the layout has no body/small sizes (the old fixed
+    A4 ladder is then used)."""
     try:
         b = float(tokens["typography"]["body"]["size"])
         sm = float(tokens["typography"]["small"]["size"])
@@ -350,8 +351,11 @@ def slide_ladder(tokens):
     return {"title": b, "zone": b, "body": sm, "caption": sm * 8.0 / 9.0}
 
 
-# role -> (ladder group, anchor role). On 16:9 the anchor role of a group gets the ladder size and every other role of the
-# group keeps its A4 ratio to the anchor, so the hierarchy inside a family stays as tuned on A4.
+slide_ladder = layout_ladder  # v0.9.7 name
+
+
+# role -> (ladder group, anchor role). The anchor role of a group gets the ladder size and every other role of the group
+# keeps its tuned ratio to the anchor, so the hierarchy inside a family stays as tuned (v0.9.9: on every layout).
 NATIVE_LADDER = {
     **{k: ("title", "node_title") for k in ("node_title", "node_title_accent", "node_title_sm", "subcard_title", "pipe_title", "center")},
     **{k: ("zone", "zone_title") for k in ("zone_title", "zone_title_accent")},
@@ -368,7 +372,7 @@ EXT_LADDER = {
 
 
 def _laddered(a4, groups, ladder, label=1.0):
-    """16:9 styles from the A4 ones: each role scaled so its group's anchor hits the ladder size (x label scale)."""
+    """Laddered styles from the tuned A4 ones: each role scaled so its group's anchor hits the ladder size (x label scale)."""
     out = {}
     for k, st in a4.items():
         g, anchor = groups[k]
@@ -378,15 +382,16 @@ def _laddered(a4, groups, ladder, label=1.0):
 
 
 def diagram_styles_for(dp, presentation, label=1.0, tokens=None):
-    """Native diagram styles: A4 ladder (unchanged) or, on 16:9, the body/small ladder (v0.9.7)."""
-    ladder = slide_ladder(tokens) if (presentation and tokens is not None) else None
+    """Native diagram styles from the layout's body/small ladder (v0.9.9: A4 too; v0.9.7 16:9 only). Without tokens the old
+    fixed ladder is used."""
+    ladder = layout_ladder(tokens) if tokens is not None else None
     if ladder is None:
         return _diagram_styles(dp, presentation, label)
     return _laddered(_diagram_styles(dp, False), NATIVE_LADDER, ladder, label)
 
 
 def ext_styles_for(dp, presentation, label=1.0, tokens=None):
-    ladder = slide_ladder(tokens) if (presentation and tokens is not None) else None
+    ladder = layout_ladder(tokens) if tokens is not None else None
     if ladder is None:
         return _ext_styles(dp, presentation, label)
     return _laddered(_ext_styles(dp, False), EXT_LADDER, ladder, label)

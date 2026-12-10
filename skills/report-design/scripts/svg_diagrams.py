@@ -15,17 +15,24 @@ from xml.sax.saxutils import escape
 
 SVG_DIAGRAM_VARIANTS = {"architecture", "schema", "process", "matrix"}
 
-# Point sizes for A4 documents; slides multiply by SLIDE_SCALE.
+# Tuned A4 point sizes. Since v0.9.9 the renderer passes the layout ladder and these only set the ratios inside each group
+# (SVG_LADDER); without a ladder slides multiply them by SLIDE_SCALE (legacy).
 DOC_SIZES = {"title": 8.4, "body": 6.8, "label": 6.2, "group": 6.8, "eyebrow": 6.2,
              "head": 7.8, "field": 6.8, "value": 6.2, "chip": 5.2, "foot": 6.0, "legend": 6.0}
 SLIDE_SCALE = 1.45
-# v0.9.7 16:9 ladder (architecture, schema): role -> (ladder group, anchor role); the anchor gets the ladder size
-# (slide_ladder in diagram_components: title = body, zone = body, body = small), other roles keep their A4 ratio to it.
-# process and matrix are dense grids and are not laddered: process text = A4 x layout body / 8.9 (title 9.9, description 7.3pt
-# on 16:9; the ladder's 13/9pt made the 4-lane samples 1.3x too tall), matrix keeps A4 text (MATRIX_LIMITS are tuned there).
+# Layout ladder (v0.9.9: every variant, A4 and 16:9; v0.9.7-v0.9.8 16:9 architecture/schema only): role -> (ladder group,
+# anchor role); the anchor gets the ladder size (layout_ladder in diagram_components: title = body, zone = body,
+# body = small), other roles keep their tuned ratio to it. Too tall or wide figures are scaled down by the caller.
 SVG_LADDER = {"title": ("title", "title"), "head": ("title", "title"), "group": ("zone", "group"),
               "body": ("body", "body"), "field": ("body", "body"), "label": ("body", "label"), "value": ("body", "body"),
               "eyebrow": ("body", "body"), "chip": ("body", "body"), "foot": ("body", "body"), "legend": ("body", "body")}
+
+
+# v0.9.9: process and matrix name their node titles with other roles. process draws a card title with "body" (description
+# "label"), matrix draws row names with "label" and column heads with "eyebrow"; those are the titles here (= layout body).
+PROCESS_LADDER = dict(SVG_LADDER, body=("title", "body"))
+MATRIX_LADDER = dict(SVG_LADDER, label=("title", "label"), eyebrow=("title", "eyebrow"))
+VARIANT_LADDER = {"process": PROCESS_LADDER, "matrix": MATRIX_LADDER}
 
 
 def ladder_sizes(ladder, roles, k=1.0):
@@ -2080,8 +2087,8 @@ def _build_svg_diagram(variant, body, width, palette, presentation=False, orient
     k = label_scale  # v0.9.7 label=NN%: every text size shrinks; widths and wraps are measured from it (x1.0 is exact)
     tf = text_factor if text_factor is not None else (SLIDE_SCALE if presentation else 1.0)
     sizes = {k2: v * tf * k for k2, v in DOC_SIZES.items()}
-    if presentation and ladder and variant in ("architecture", "schema"):  # v0.9.7: 16:9 text from the body/small ladder
-        sizes = ladder_sizes(ladder, SVG_LADDER, k)
+    if ladder:  # v0.9.9: every variant on every layout takes its text from the body/small ladder (16:9 arch/schema since v0.9.7)
+        sizes = ladder_sizes(ladder, VARIANT_LADDER.get(variant, SVG_LADDER), k)
     if variant in ("architecture", "schema"):
         parse, build = (parse_architecture, build_architecture) if variant == "architecture" else (parse_schema, build_schema)
         extra = {"presentation": presentation} if variant == "architecture" else {}
@@ -2096,7 +2103,7 @@ def _build_svg_diagram(variant, body, width, palette, presentation=False, orient
                 out = build(parse(body), width, palette, sizes, gap_extra=(stretch_h - h0) / (rows - 1), **extra)
         return out, data.get("caption", "")
     if variant == "process":
-        if presentation and text_factor is None:  # legacy: a lane x step grid kept A4 text on slides
+        if presentation and text_factor is None and not ladder:  # legacy: a lane x step grid kept A4 text on slides
             sizes = {k2: v * PROCESS_SLIDE_SCALE * k for k2, v in DOC_SIZES.items()}
         data = parse_process(body)
         out = build_process(data, width, palette, sizes, presentation, orientation)
@@ -2113,7 +2120,7 @@ def _build_svg_diagram(variant, body, width, palette, presentation=False, orient
                 out = build_process(parse_process(body), width, palette, sizes, presentation, orientation, lane_pad=pad)
         return out, data.get("caption", "")
     if variant == "matrix":
-        if presentation:  # exception (v0.9.7): a dense grid keeps document-size text on slides; MATRIX_LIMITS are tuned at it
+        if presentation and not ladder:  # legacy (no ladder): a dense grid keeps document-size text on slides
             sizes = {k2: v * PROCESS_SLIDE_SCALE * k for k2, v in DOC_SIZES.items()}
         data = parse_matrix(body)
         return build_matrix(data, width, palette, sizes, presentation, orientation, fit_h), data.get("caption", "")
