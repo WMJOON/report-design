@@ -138,7 +138,7 @@ L = dc.scaled_limits(dc.DIAGRAM_LIMITS["presentation"], 0.85)
 check("tree_body 24 -> 28 at 85%", L["tree_body"] == 28, L["tree_body"])
 check("tree_body 24 -> 29 at 82%", dc.scaled_limits(dc.DIAGRAM_LIMITS["presentation"], 0.82)["tree_body"] == 29)
 check("counts unchanged (pyramid_max, tree_l1_max, steps_min)",
-      (L["pyramid_max"], L["tree_l1_max"], L["steps_min"]) == (4, 5, 2), (L["pyramid_max"], L["tree_l1_max"]))
+      (L["pyramid_max"], L["tree_l1_max"], L["steps_min"]) == (6, 5, 2), (L["pyramid_max"], L["tree_l1_max"]))
 check("title (drawn outside the diagram, full size) is not scaled", L["title"] == dc.DIAGRAM_LIMITS["presentation"]["title"], L["title"])
 check("100% returns the same limits object", dc.scaled_limits(dc.DIAGRAM_LIMITS["presentation"], 1.0) is dc.DIAGRAM_LIMITS["presentation"])
 body29 = "주문·배송·결제를 묶은 가상 고객 지원 체계 안내문이에요"[:29]
@@ -146,9 +146,9 @@ T29 = f"eyebrow: T\n- 가상 서비스 | {body29}\n  - 주문 | 주문\n    - �
 e = err_of(lambda: rm.parse_diagram_block("tree", T29, "slide"))
 check("16:9 tree root body 29 chars rejected at 100%", "exceeds limit 24" in e, e)
 check("... passes at 82%", err_of(lambda: rm.parse_diagram_block("tree", T29, "slide", 0.82)) == "")
-PYR = "eyebrow: P\n- 기반 | 데이터\n- 수집 | 로그\n- 분석 | 지표\n- 판단 | 결정\n- 실행 | 개선\n"
+PYR = "eyebrow: P\n- 기반 | 데이터\n- 수집 | 로그\n- 분석 | 지표\n- 판단 | 결정\n- 실행 | 개선\n- 공유 | 확산\n- 보관 | 기록\n"
 e = err_of(lambda: rm.parse_diagram_block("pyramid", PYR, "slide", 0.7))
-check("16:9 pyramid 5 levels still rejected at 70% (count limit)", "requires 3 to 4 levels" in e, e)
+check("16:9 pyramid 7 levels still rejected at 70% (count limit 6 since v0.9.8)", "requires 3 to 6 levels" in e, e)
 
 # ── 5. Edge labels never overlap an earlier label ────────────────────────────
 TWO_WAY = """eyebrow: 가상 상담 연동

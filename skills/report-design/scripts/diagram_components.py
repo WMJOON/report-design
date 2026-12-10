@@ -563,9 +563,9 @@ DIAGRAM_LIMITS["document"].update({
     "quad_items_max": 4, "quad_item": 24, "quad_axis": 16, "quad_ylabel": 10, "quad_title": 20,
     "options_min": 2, "options_max": 4, "criteria_min": 2, "criteria_max": 6,
     "cmp_title": 24, "cmp_criterion": 16, "cmp_value": 48,
-    "tree_l1_min": 2, "tree_l1_max": 5, "tree_l2_max": 3, "tree_title": 24, "tree_body": 40,
+    "tree_l1_min": 2, "tree_l1_max": 5, "tree_l1_cap": 8, "tree_l2_max": 3, "tree_l2_wrap_max": 3, "tree_title": 24, "tree_body": 40,
     "tree_l2_body": True,
-    "bands_min": 3, "funnel_max": 6, "pyramid_max": 5, "band_title": 12, "band_value": 8, "band_body": 72,
+    "bands_min": 3, "funnel_max": 6, "pyramid_max": 6, "band_title": 12, "band_value": 8, "band_body": 72,
     "venn_title": 10, "venn_body": 72, "venn_center": 10,
     "chart_rows_min": 2, "chart_rows_max": 12, "chart_label": 24, "chart_series_max": 3, "dot_series_max": 4,
     "chart_series_name": 12, "chart_unit": 6,
@@ -577,9 +577,9 @@ DIAGRAM_LIMITS["presentation"].update({
     "quad_items_max": 2, "quad_item": 16, "quad_axis": 14, "quad_ylabel": 8, "quad_title": 14,
     "options_min": 2, "options_max": 4, "criteria_min": 2, "criteria_max": 4,
     "cmp_title": 20, "cmp_criterion": 14, "cmp_value": 28,
-    "tree_l1_min": 2, "tree_l1_max": 5, "tree_l2_max": 3, "tree_title": 16, "tree_body": 24,
+    "tree_l1_min": 2, "tree_l1_max": 5, "tree_l1_cap": 8, "tree_l2_max": 3, "tree_l2_wrap_max": 2, "tree_title": 16, "tree_body": 24,
     "tree_l2_body": False,
-    "bands_min": 3, "funnel_max": 4, "pyramid_max": 4, "band_title": 10, "band_value": 8, "band_body": 40,
+    "bands_min": 3, "funnel_max": 4, "pyramid_max": 6, "band_title": 10, "band_value": 8, "band_body": 40,
     "venn_title": 8, "venn_body": 48, "venn_center": 8,
     "chart_rows_min": 2, "chart_rows_max": 7, "chart_label": 16, "chart_series_max": 3, "dot_series_max": 4,
     "chart_series_name": 10, "chart_unit": 6,
@@ -808,7 +808,7 @@ def _validate_extended(data, limits, path):
         "gantt": ({"columns", "tasks"}, set()),
         "quadrant": ({"x_axis", "y_axis", "items"}, {"quadrants"}),
         "compare": ({"criteria", "options"}, set()),
-        "tree": ({"root"}, set()),
+        "tree": ({"root"}, {"wrap"}),
         "funnel": ({"levels"}, set()),
         "pyramid": ({"levels"}, set()),
         "venn": ({"sets"}, {"center_label"}),
@@ -914,7 +914,10 @@ def _validate_extended(data, limits, path):
             if kids and depth >= 2:
                 raise ValueError(f"{npath}.children: tree supports at most 3 levels")
             if depth == 0:
-                _ext_count(kids, L["tree_l1_min"], L["tree_l1_max"], f"{npath}.children", "second-level nodes")
+                # v0.9.8: the count is checked against the cell width when the tree is measured (tree_l1_limit); here
+                # only the absolute cap (8 in one row, 16 with wrap=on) applies.
+                cap = L["tree_l1_cap"] * (2 if data.get("wrap") else 1)
+                _ext_count(kids, L["tree_l1_min"], cap, f"{npath}.children", "second-level nodes")
             elif depth == 1 and kids:
                 _ext_count(kids, 1, L["tree_l2_max"], f"{npath}.children", "third-level nodes")
             for c_idx, child in enumerate(kids):
@@ -1062,6 +1065,18 @@ def _wrap_h(p, width):
     return p.wrap(width, 10000)[1]
 
 
+TREE_CARD_MIN_CHARS = 6  # v0.9.8 readability floor: a second-level tree card holds >= 6 Hangul title characters per line
+
+
+def tree_l1_limit(inner_w, title_size, gap, pad, base_max, cap):
+    """Second-level nodes one tree row can hold at this width (v0.9.8). Each card must keep TREE_CARD_MIN_CHARS
+    Hangul characters per title line at the 100% title size; the count never drops below the old fixed limit
+    (base_max, so every tree that rendered before still does) and never exceeds cap (editorial density)."""
+    w_min = TREE_CARD_MIN_CHARS * title_size + 2 * pad  # Noto Sans KR Hangul advance = 1 em
+    fit = int((inner_w + gap) // (w_min + gap))
+    return max(base_max, min(cap, fit))
+
+
 class DiagramFlowable(Flowable):
     """Self-measuring vector editorial diagram flowable for ReportLab."""
 
@@ -1087,6 +1102,7 @@ class DiagramFlowable(Flowable):
     def wrap(self, avail_width, avail_height):
         self.width = avail_width
         pad_x = 12.0 if not self.presentation else 20.0
+        self._pad_x = pad_x
         pad_top = 10.0 if not self.presentation else 16.0
         pad_bot = 11.0 if not self.presentation else 18.0
         inner_w = avail_width - 2 * pad_x
@@ -2512,6 +2528,18 @@ class DiagramFlowable(Flowable):
         root_w = min(inner_w, max(inner_w * 0.34, 150.0 * S))
         rc = card(root, root_w, False)
         l1 = root["children"]
+        lim = DIAGRAM_LIMITS["presentation" if self.presentation else "document"]
+        n_max = tree_l1_limit(inner_w, xs["title"].fontSize / self.label, gap, pad, lim["tree_l1_max"], lim["tree_l1_cap"])
+        if len(l1) > n_max:
+            per = -(-len(l1) // 2)
+            if not self.data.get("wrap") or per > n_max:
+                hint = "wrap=on (two rows)" if not self.data.get("wrap") else "fewer nodes"
+                raise ValueError(
+                    f"diagram(tree).root.children: {len(l1)} second-level nodes do not fit one row at this width "
+                    f"({inner_w:.0f}pt holds {n_max}: each card keeps {TREE_CARD_MIN_CHARS} title characters per line). "
+                    f"Use a wider cell (full 16:9 width holds 8), {hint}, or split the tree")
+            return self._measure_tree_wrapped(inner_w, rc, root_w, card, per,
+                                              dict(pad=pad, gap=gap, v_gap=v_gap, indent=indent, c_gap=c_gap, c_top=c_top))
         w1 = (inner_w - gap * (len(l1) - 1)) / len(l1)
         l1c = [card(n, w1, False) for n in l1]
         l1_h = max(c["h"] for c in l1c)
@@ -2528,7 +2556,34 @@ class DiagramFlowable(Flowable):
             "root_w": root_w, "root": rc, "w1": w1, "l1": l1c, "l1_h": l1_h, "w2": w2, "cols": cols,
         }
 
+    def _measure_tree_wrapped(self, inner_w, rc, root_w, card, per, g):
+        """wrap=on (v0.9.8): second-level nodes over the row limit go in two rows of `per` cards. Row 1 hangs off the
+        root's bus as before; the bus continues left into the frame margin and down to row 2 (one connected spine)."""
+        l1 = self.data["root"]["children"]
+        lim = DIAGRAM_LIMITS["presentation" if self.presentation else "document"]
+        for i, n in enumerate(l1):  # two stacked rows: on 16:9 a child keeps <= 2 children (3 scale the slide to ~73%)
+            if len(n.get("children", [])) > lim["tree_l2_wrap_max"]:
+                raise ValueError(f"diagram(tree).root.children[{i}].children: in two rows (wrap=on) a second-level node "
+                                 f"takes at most {lim['tree_l2_wrap_max']} third-level nodes on this layout (found "
+                                 f"{len(n['children'])}); use a wider cell so the tree fits one row, or fewer nodes")
+        w1 = (inner_w - g["gap"] * (per - 1)) / per
+        w2 = w1 - g["indent"]
+        rows, total = [], rc["h"]
+        for chunk in (l1[:per], l1[per:]):
+            cards = [card(n, w1, False) for n in chunk]
+            l1_h = max(c["h"] for c in cards)
+            cols, col_h = [], 0.0
+            for n in chunk:
+                kids = [card(c, w2, True) for c in n.get("children", [])]
+                cols.append(kids)
+                col_h = max(col_h, sum(k["h"] for k in kids) + g["c_gap"] * max(0, len(kids) - 1))
+            rows.append({"l1": cards, "l1_h": l1_h, "cols": cols, "col_h": col_h})
+            total += g["v_gap"] + l1_h + (g["c_top"] + col_h if col_h else 0.0)
+        return total, dict(g, root_w=root_w, root=rc, w1=w1, w2=w2, rows=rows)
+
     def _draw_tree(self, canvas, x0, body_top, detail):
+        if "rows" in detail:
+            return self._draw_tree_wrapped(canvas, x0, body_top, detail)
         dp = self.dp
         inner_w = self._layout["inner_w"]
         pad = detail["pad"]
@@ -2571,6 +2626,54 @@ class DiagramFlowable(Flowable):
                 cy -= k["h"] + detail["c_gap"]
             _draw_line(canvas, spine_x, l1_top - detail["l1_h"], spine_x, last_mid, dp["muted"], 0.8)
 
+    def _draw_tree_wrapped(self, canvas, x0, body_top, detail):
+        dp = self.dp
+        inner_w = self._layout["inner_w"]
+        pad = detail["pad"]
+
+        def box(info, x, top, w, h, tone):
+            node = info["node"]
+            fill_c, stroke_c, sw = self._card_colors(node.get("accent", False), tone)
+            if tone == "root" and not node.get("accent"):
+                fill_c, stroke_c, sw = self.white, dp["ink"], 1.1
+            _draw_box(canvas, x, top - h, w, h, fill_c, stroke_c, sw)
+            _draw_stack(canvas, info["m"], x + pad, top - pad, 2.0)
+
+        rc = detail["root"]
+        box(rc, x0 + (inner_w - detail["root_w"]) / 2.0, body_top, detail["root_w"], rc["h"], "root")
+        y = body_top - rc["h"]
+        _draw_line(canvas, x0 + inner_w / 2.0, y, x0 + inner_w / 2.0, y - detail["v_gap"] / 2.0, dp["muted"], 0.8)
+        w1, spine = detail["w1"], x0 - self._pad_x / 2.0  # the spine runs in the frame margin, clear of the cards
+        prev_bus = None
+        for row in detail["rows"]:
+            bus_y, l1_top = y - detail["v_gap"] / 2.0, y - detail["v_gap"]
+            centers = [x0 + i * (w1 + detail["gap"]) + w1 / 2.0 for i in range(len(row["l1"]))]
+            right = max(centers[-1], x0 + inner_w / 2.0) if prev_bus is None else centers[-1]
+            _draw_line(canvas, spine, bus_y, right, bus_y, dp["muted"], 0.8)
+            if prev_bus is not None:
+                _draw_line(canvas, spine, prev_bus, spine, bus_y, dp["muted"], 0.8)
+            prev_bus = bus_y
+            for i, info in enumerate(row["l1"]):
+                acc = info["node"].get("accent", False)
+                _draw_line(canvas, centers[i], bus_y, centers[i], l1_top, dp["accent"] if acc else dp["muted"], 0.8)
+                lx = centers[i] - w1 / 2.0
+                box(info, lx, l1_top, w1, row["l1_h"], "default")
+                kids = row["cols"][i]
+                if not kids:
+                    continue
+                spine_x = lx + detail["indent"] / 2.0
+                cy = l1_top - row["l1_h"] - detail["c_top"]
+                last_mid = cy
+                for k in kids:
+                    box(k, lx + detail["indent"], cy, detail["w2"], k["h"], "muted")
+                    mid = cy - k["h"] / 2.0
+                    k_acc = k["node"].get("accent", False)
+                    _draw_line(canvas, spine_x, mid, lx + detail["indent"], mid, dp["accent"] if k_acc else dp["muted"], 0.8)
+                    last_mid = mid
+                    cy -= k["h"] + detail["c_gap"]
+                _draw_line(canvas, spine_x, l1_top - row["l1_h"], spine_x, last_mid, dp["muted"], 0.8)
+            y = l1_top - row["l1_h"] - (detail["c_top"] + row["col_h"] if row["col_h"] else 0.0)
+
     # ── Variants 11–12: funnel / pyramid (shared band stack) ────────────────
 
     def _measure_bands(self, inner_w, variant):
@@ -2595,7 +2698,7 @@ class DiagramFlowable(Flowable):
         for i, lv in enumerate(levels):
             tw = min(wf(i / n), wf((i + 1) / n)) - 2 * pad_x
             if tw < 24.0 * S:
-                raise ValueError(f"diagram({variant}).levels[{i}]: band too narrow for its text; use fewer levels")
+                raise ValueError(f"diagram({variant}).levels[{i}]: band too narrow for its text; use a wider cell (the top band is 30% of the shape at any level count)")
             acc = lv.get("accent", False)
             parts = [_para(lv["title"], xs["c_title_acc"] if acc else xs["c_title"])]
             if lv.get("value"):

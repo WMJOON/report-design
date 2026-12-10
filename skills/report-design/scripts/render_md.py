@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from diagram_components import (
     DIAGRAM_VARIANTS,
     EXTENDED_DIAGRAM_VARIANTS,
+    LABEL_MIN_PT,
     LABEL_SCALE_RANGE,
     diagram_text_factor,
     slide_ladder,
@@ -514,17 +515,65 @@ def _parse_diagram_options(rest, variant):
                                  f"text; limits are tuned at 100%)")
             label = pct / 100.0
             continue
-        raise ValueError(f"diagram {variant}: unknown option '{tok}' (supported: shadow=on|off, label=NN%)")
+        raise ValueError(f"diagram {variant}: unknown option '{tok}' (supported: shadow=on|off, label=NN%, wrap=on|off for tree, "
+                         f"group=<key> or scale=fixed for architecture/schema)")
     if shadow and variant in SVG_DIAGRAM_VARIANTS:
         raise ValueError(f"diagram {variant}: shadow=on applies to native diagrams only, not {variant}")
     return shadow, label
 
 
-def parse_diagram_block(variant, body_text, mode, label=1.0):
+def _split_wrap_option(rest, variant):
+    """Take wrap=on|off (v0.9.8, tree only) out of the fence options; returns (other options, wrap)."""
+    wrap, keep = False, []
+    for tok in rest.split():
+        m = re.match(r"^wrap=(on|off)$", tok, re.I)
+        if m:
+            if variant != "tree":
+                raise ValueError(f"diagram {variant}: wrap=on applies to tree only (second-level nodes in two rows)")
+            wrap = m.group(1).lower() == "on"
+        else:
+            keep.append(tok)
+    return " " + " ".join(keep), wrap
+
+
+# v0.9.8 (issue #3): one scale for a set of diagrams. group=<key> draws every diagram with that key at the smallest
+# height-fit scale any of them needs; scale=fixed is one unnamed group for the whole deck. SVG maps only (see below).
+SCALE_GROUP_VARIANTS = ("architecture", "schema")
+SCALE_DECK_KEY = "scale=fixed"
+
+
+def _split_scale_option(rest, variant):
+    """Take group=<key> / scale=fixed (v0.9.8) out of the fence options; returns (other options, group key or None)."""
+    key, keep = None, []
+    for tok in rest.split():
+        m = re.match(r"^(group|scale)=(.*)$", tok, re.I)
+        if not m:
+            keep.append(tok)
+            continue
+        name, val = m.group(1).lower(), m.group(2)
+        if name == "scale" and val.lower() != "fixed":
+            raise ValueError(f"diagram {variant}: '{tok}' is not supported; use scale=fixed (one scale for the whole deck) "
+                             f"or group=<key> (one scale per key); for a smaller text use label=NN%")
+        if name == "group" and not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", val):
+            raise ValueError(f"diagram {variant}: '{tok}' needs a key of 1-32 letters, digits, '-' or '_' (group=arch-flow)")
+        if key is not None:
+            raise ValueError(f"diagram {variant}: use one of scale=fixed or group=<key>, once")
+        if variant not in SCALE_GROUP_VARIANTS:
+            why = ("its lane grid fits by lane padding (85% floor)" if variant == "process" else
+                   "it keeps document-size text and its own height limit" if variant == "matrix" else
+                   "native diagrams are never scaled to a cell height")
+            raise ValueError(f"diagram {variant}: {tok} applies to architecture and schema only ({why})")
+        key = SCALE_DECK_KEY if name == "scale" else val
+    return " " + " ".join(keep), key
+
+
+def parse_diagram_block(variant, body_text, mode, label=1.0, wrap=False):
     """Parse lightweight Markdown-native diagram DSL into validated diagram dict."""
     if variant in EXTENDED_DIAGRAM_VARIANTS:
         data = parse_extended_diagram(variant, body_text)
         data.setdefault("eyebrow", variant.upper())
+        if wrap:
+            data["wrap"] = True
         validate_diagram(data, _limits_name(mode), f"diagram({variant})", label)
         return data
     lines = [ln.rstrip() for ln in body_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
@@ -784,14 +833,20 @@ def parse_markdown(md_text, mode):
             dm = re.match(rf"^diagram\s+({'|'.join(sorted(DIAGRAM_VARIANTS | SVG_DIAGRAM_VARIANTS))})\b", info, re.I)
             cm = re.match(r"^columns\s+([23])\b(.*)$", info, re.I)
             gm = re.match(r"^grid\s+2x2\b", info, re.I)
-            shadow, label = _parse_diagram_options(info[dm.end():], dm.group(1).lower()) if dm else (False, 1.0)
+            wrap = False
+            if dm:  # v0.9.8 wrap=on|off: a tree whose second-level nodes overflow the row goes to two rows
+                opts, wrap = _split_wrap_option(info[dm.end():], dm.group(1).lower())
+                opts, scale_group = _split_scale_option(opts, dm.group(1).lower())
+            shadow, label = _parse_diagram_options(opts, dm.group(1).lower()) if dm else (False, 1.0)
             if dm and dm.group(1).lower() in SVG_DIAGRAM_VARIANTS:
                 sblk = {"kind": "svgdiagram", "variant": dm.group(1).lower(), "content": content}
                 if label != 1.0:
                     sblk["label_scale"] = label
+                if scale_group:
+                    sblk["scale_group"] = scale_group
                 blocks.append(sblk)
             elif dm:
-                ddata = parse_diagram_block(dm.group(1).lower(), content, mode, label)
+                ddata = parse_diagram_block(dm.group(1).lower(), content, mode, label, wrap)
                 if shadow:
                     ddata["shadow"] = True
                 if label != 1.0:
@@ -1757,6 +1812,38 @@ def _list_paragraphs(blk, body, link_color):
 PROCESS_MIN_FIT = 0.85  # v0.9.7: a slide process may be scaled down to 85% after its lane padding is used up; below that it is an error
 
 
+def _scale_group_label(key):
+    return "scale=fixed" if key == SCALE_DECK_KEY else f"group={key}"
+
+
+def _apply_scale_group(key, sgroups, blk, drawing, caption, scale, content_width, max_h, load, last_svg):
+    """v0.9.8 (issue #3): the measure pass records each member's height-fit scale (after the wider re-layout); the apply pass
+    draws every member at the smallest scale of its group: laid out at cell width / f, scaled by f, so the text and the node
+    widths match across the group. A member shorter than its cell keeps its row gaps (no stretch) and leaves space below.
+    Returns (drawing, caption, scale)."""
+    eyebrow = (re.search(r"^\s*eyebrow\s*:\s*(.+)$", blk["content"], re.M) or [None, blk["variant"]])[1].strip()
+    if sgroups["phase"] == "measure":
+        # natural text factor = drawn width / laid-out width (pt); the laid-out width is recorded by load() in last_svg
+        natural = drawing.width * scale / last_svg["width"]
+        sgroups["fits"].setdefault(key, []).append((natural, eyebrow))
+        return drawing, caption, scale
+    f, who = min(sgroups["fits"][key])
+    lay_w = content_width if f > 0.9995 else content_width / f
+    drawing, caption = load(lay_w)
+    scale = content_width / drawing.width
+    drawn_h = drawing.height * scale
+    if drawn_h > max_h + 0.5:
+        raise ValueError(f"diagram({blk['variant']}) {_scale_group_label(key)}: '{eyebrow}' at the group scale {f:.0%} is "
+                         f"{drawn_h:.0f}pt tall, more than its {max_h:.0f}pt cell; give it a taller cell or fewer rows")
+    sizes = [float(v) for v in re.findall(r'font-size="([\d.]+)"', last_svg["text"])]
+    smallest = min(sizes) * f if sizes else LABEL_MIN_PT
+    if smallest < LABEL_MIN_PT - 1e-6:
+        raise ValueError(f"diagram({blk['variant']}) {_scale_group_label(key)}: the group scale {f:.0%} (set by '{who}') makes "
+                         f"the smallest text of '{eyebrow}' {smallest:.2f}pt, below the {LABEL_MIN_PT:.1f}pt floor; give the "
+                         f"tallest member a taller cell or fewer rows, or split the group")
+    return drawing, caption, scale
+
+
 def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=None,
                         bare_diagrams=False, fig_max_h=None, frame_none=False):
     """bare_diagrams / fig_max_h / frame_none are set only for `columns` cells that asked for a ratio, `bare` or `frame=none`:
@@ -2039,6 +2126,9 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             import tempfile
             pal = dict(tokens["diagram_palette"], viz=tokens.get("viz_palette", {}), concepts=tokens.get("concepts"))
             orient = tokens.get("orientation", "portrait")
+            last_svg = {}
+            sgroup = blk.get("scale_group")  # v0.9.8 group=<key> / scale=fixed: one scale for the whole group (issue #3)
+            sgroups = tokens.get("_scale_groups")
 
             def _load(width_pt):
                 text, cap = build_svg_diagram(blk["variant"], blk["content"], width_pt, pal, presentation=presentation,
@@ -2051,6 +2141,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as tf:
                     tf.write(text)
                     path = Path(tf.name)
+                last_svg["text"], last_svg["width"] = text, width_pt
                 try:
                     return _load_svg_drawing(path), cap
                 finally:
@@ -2077,7 +2168,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 if h_pt > target + 0.5 or (fig_max_h and h_pt < target - 0.5):
                     proc_fit = (target, bool(fig_max_h))
                     drawing, caption = _load(content_width)
-            if presentation and fig_max_h and blk["variant"] in ("architecture", "schema"):
+            if presentation and fig_max_h and blk["variant"] in ("architecture", "schema") and not sgroup:
                 # v0.9.7 (16:9 only): fill a taller height-fit cell by widening the row gaps (text keeps its size; see build_svg_diagram)
                 if drawing.height * (content_width / drawing.width) < max_h - 0.5:
                     stretch_h = max_h
@@ -2102,6 +2193,9 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                     fit = f2
                 scale = min(content_width / drawing.width, max_h / drawing.height)
                 fit = content_width / lay_w * min(1.0, max_h / (drawing.height * (content_width / drawing.width)))
+            if sgroup and sgroups is not None:
+                drawing, caption, scale = _apply_scale_group(sgroup, sgroups, blk, drawing, caption, scale, content_width, max_h,
+                                                             _load, last_svg)
             if presentation and blk["variant"] == "process" and fit < PROCESS_MIN_FIT:
                 raise ValueError(
                     f"diagram(process): the lane grid is {1 / fit:.2f}x the available height even with {PROCESS_MIN_LANE_PAD:g}pt lane "
@@ -2109,6 +2203,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                     f"or shorten descriptions to one line")
             svg_fl = SvgFlowable(drawing, drawing.width * scale, drawing.height * scale)
             svg_fl._rd_center = bare_diagrams  # a cell without a card: centre the figure when it is narrower than the cell
+            svg_fl._rd_scale_group = sgroup
             items = [svg_fl]
             if caption:
                 items.append(Spacer(1, 4))
@@ -2332,6 +2427,34 @@ def _expand_slides_to_fill(story, content_width, frame_height, text_card_max_gro
                             child.target_height = row_h
 
 
+def _has_scale_groups(blocks, mode):
+    """True when any diagram, also inside columns/grid cells, carries group=<key> or scale=fixed (v0.9.8)."""
+    for b in blocks:
+        if b.get("scale_group"):
+            return True
+        for cell in b.get("cells") or []:
+            if isinstance(cell, str) and _has_scale_groups(parse_markdown(cell, mode)[1], mode):
+                return True
+    return False
+
+
+def _scale_group_keys(flowable):
+    """Group keys of the SVG figures inside a slide flowable (nested stacks and keep-togethers included)."""
+    keys = set()
+    key = getattr(flowable, "_rd_scale_group", None)
+    if key:
+        keys.add(key)
+    for attr in ("_content", "children", "_flowables"):
+        for child in getattr(flowable, attr, None) or []:
+            keys |= _scale_group_keys(child)
+    for row in getattr(flowable, "_cellvalues", None) or []:  # columns / grid tables
+        for cell in row:
+            for child in (cell if isinstance(cell, (list, tuple)) else [cell]):
+                if hasattr(child, "wrap"):
+                    keys |= _scale_group_keys(child)
+    return keys
+
+
 def _fit_slides(story, content_width, frame_height):
     """Keep every slide on one page: a body taller than the frame is scaled down (shrink) instead of spilling."""
     slides, cur = [], []
@@ -2358,6 +2481,11 @@ def _fit_slides(story, content_width, frame_height):
             if body and need > avail:
                 print(f"[report-design] slide {n}: body {need:.0f}pt > {avail:.0f}pt, scaled to {avail / need:.0%}",
                       file=sys.stderr)
+                groups = set().union(*(_scale_group_keys(f) for f in body))
+                if groups:
+                    print(f"[report-design] slide {n}: warning: the slide fit also scales its "
+                          f"{', '.join(sorted(_scale_group_label(k) for k in groups))} diagram, so it no longer matches its group",
+                          file=sys.stderr)
                 flat = [c for f in body for c in (f._content if isinstance(f, KeepTogether) else [f])]
                 flows = [header, _KeepInFrame(content_width, avail, flat, mode="shrink")]
             else:
@@ -2452,6 +2580,12 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
         title=doc_title,
     )
     doc.addPageTemplates(PageTemplate(id=mode, frames=[frame], onPage=chrome))
+    if _has_scale_groups(blocks, mode):
+        # v0.9.8 (issue #3): two passes. The first records each group member's height-fit scale (its story is dropped), the
+        # second draws every member at its group's smallest scale. Without group=/scale=fixed there is one pass, as before.
+        tokens["_scale_groups"] = {"phase": "measure", "fits": {}}
+        blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=md_path.parent)
+        tokens["_scale_groups"]["phase"] = "apply"
     story = blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=md_path.parent)
     if presentation:
         _expand_slides_to_fill(story, content_width, frame_height, tokens["growth"]["text_card"])
