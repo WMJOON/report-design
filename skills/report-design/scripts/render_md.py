@@ -15,6 +15,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from diagram_components import (
     DIAGRAM_VARIANTS,
     EXTENDED_DIAGRAM_VARIANTS,
+    LABEL_SCALE_RANGE,
+    diagram_text_factor,
+    slide_ladder,
     DiagramFlowable,
     parse_extended_diagram,
     validate_diagram,
@@ -47,7 +50,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 from ttl_loader import load_concepts, load_design_system
-from svg_diagrams import SVG_DIAGRAM_VARIANTS, build_svg_diagram
+from svg_diagrams import PROCESS_MIN_LANE_PAD, SVG_DIAGRAM_VARIANTS, build_svg_diagram
 
 
 WIDESCREEN = (13.333 * 72, 7.5 * 72)
@@ -490,24 +493,39 @@ def _strip_tone_flag(text):
 
 
 def _parse_diagram_options(rest, variant):
-    """Options after ```diagram <variant>: only shadow=on|off (default off, flat cards)."""
-    shadow = False
+    """Options after ```diagram <variant>: shadow=on|off (default off, flat cards) and label=NN% (text scale, default 100%).
+
+    Returns (shadow, label_scale)."""
+    shadow, label = False, 1.0
+    lo, hi = LABEL_SCALE_RANGE
     for tok in rest.split():
         m = re.match(r"^shadow=(on|off)$", tok, re.I)
-        if not m:
-            raise ValueError(f"diagram {variant}: unknown option '{tok}' (supported: shadow=on|off)")
-        shadow = m.group(1).lower() == "on"
+        if m:
+            shadow = m.group(1).lower() == "on"
+            continue
+        m = re.match(r"^label=(.*)$", tok, re.I)
+        if m:
+            pm = re.match(r"^(\d{1,3})%$", m.group(1))
+            if not pm:
+                raise ValueError(f"diagram {variant}: '{tok}' must be a whole percentage such as label=85%")
+            pct = int(pm.group(1))
+            if not lo <= pct <= hi:
+                raise ValueError(f"diagram {variant}: label={pct}% is outside {lo}%..{hi}% (the label scale only shrinks "
+                                 f"text; limits are tuned at 100%)")
+            label = pct / 100.0
+            continue
+        raise ValueError(f"diagram {variant}: unknown option '{tok}' (supported: shadow=on|off, label=NN%)")
     if shadow and variant in SVG_DIAGRAM_VARIANTS:
         raise ValueError(f"diagram {variant}: shadow=on applies to native diagrams only, not {variant}")
-    return shadow
+    return shadow, label
 
 
-def parse_diagram_block(variant, body_text, mode):
+def parse_diagram_block(variant, body_text, mode, label=1.0):
     """Parse lightweight Markdown-native diagram DSL into validated diagram dict."""
     if variant in EXTENDED_DIAGRAM_VARIANTS:
         data = parse_extended_diagram(variant, body_text)
         data.setdefault("eyebrow", variant.upper())
-        validate_diagram(data, _limits_name(mode), f"diagram({variant})")
+        validate_diagram(data, _limits_name(mode), f"diagram({variant})", label)
         return data
     lines = [ln.rstrip() for ln in body_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
     data = {"type": "diagram", "variant": variant}
@@ -668,7 +686,7 @@ def parse_diagram_block(variant, body_text, mode):
         data["nodes"] = nodes
 
     data.setdefault("eyebrow", variant.upper())
-    validate_diagram(data, _limits_name(mode), f"diagram({variant})")
+    validate_diagram(data, _limits_name(mode), f"diagram({variant})", label)
     return data
 
 
@@ -766,13 +784,18 @@ def parse_markdown(md_text, mode):
             dm = re.match(rf"^diagram\s+({'|'.join(sorted(DIAGRAM_VARIANTS | SVG_DIAGRAM_VARIANTS))})\b", info, re.I)
             cm = re.match(r"^columns\s+([23])\b(.*)$", info, re.I)
             gm = re.match(r"^grid\s+2x2\b", info, re.I)
-            shadow = _parse_diagram_options(info[dm.end():], dm.group(1).lower()) if dm else False
+            shadow, label = _parse_diagram_options(info[dm.end():], dm.group(1).lower()) if dm else (False, 1.0)
             if dm and dm.group(1).lower() in SVG_DIAGRAM_VARIANTS:
-                blocks.append({"kind": "svgdiagram", "variant": dm.group(1).lower(), "content": content})
+                sblk = {"kind": "svgdiagram", "variant": dm.group(1).lower(), "content": content}
+                if label != 1.0:
+                    sblk["label_scale"] = label
+                blocks.append(sblk)
             elif dm:
-                ddata = parse_diagram_block(dm.group(1).lower(), content, mode)
+                ddata = parse_diagram_block(dm.group(1).lower(), content, mode, label)
                 if shadow:
                     ddata["shadow"] = True
+                if label != 1.0:
+                    ddata["label_scale"] = label
                 blocks.append({"kind": "diagram", "data": ddata})
             elif cm:
                 cols = [c.strip() for c in re.split(r"^\s*\|\|\|\s*$", content, flags=re.M) if c.strip()]
@@ -901,7 +924,7 @@ def parse_markdown(md_text, mode):
                 leader.append((pm.group(1).strip() if pm else None, min(3, (len(raw) - len(raw.lstrip(" "))) // 2)))
                 items.append(txt)
                 i += 1
-            blk_l = {"kind": "list", "ordered": ordered, "items": items}
+            blk_l = {"kind": "list", "ordered": ordered, "items": items, "levels": [lv for _, lv in leader]}
             if any(pg for pg, _ in leader):
                 blk_l["leader"] = leader
             blocks.append(blk_l)
@@ -1700,6 +1723,40 @@ class SvgFlowable(Flowable):
         self.canv.restoreState()
 
 
+def _list_paragraphs(blk, body, link_color):
+    """Bullet / numbered list items with a hanging indent (v0.9.7): every wrapped line starts where the item's first
+    character starts. The marker stays inline (`• ` / `10. `) and the first line is pulled left by the marker's own width
+    (a negative first-line indent), so a single-line bullet item draws exactly as before. Within one list the text of a
+    level starts at one x: numbers are right-aligned to it (`9.` sits under the `0` of `10.`). Nested items step in by
+    1.5 em (as in leader lists) and ordered items count per level (a deeper level restarts at 1).
+    ReportLab's own bulletText is not used: it forces 0.6 em after the bullet, which moved the first line off the others."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    items = blk["items"]
+    levels = blk.get("levels") or [0] * len(items)
+    ordered = bool(blk.get("ordered"))
+    counters, markers = [], []
+    for lvl in levels:
+        del counters[lvl + 1:]
+        while len(counters) <= lvl:
+            counters.append(0)
+        counters[lvl] += 1
+        markers.append(f"{counters[lvl]}. " if ordered else "\u2022 ")
+    step = body.fontSize * 1.5
+    own = [stringWidth(mk, body.fontName, body.fontSize) for mk in markers]
+    hang = {}
+    for lvl, w in zip(levels, own):
+        hang[lvl] = max(hang.get(lvl, 0.0), w)
+    out = []
+    for item, lvl, mk, w in zip(items, levels, markers, own):
+        left = body.leftIndent + lvl * step + hang[lvl]
+        st = ParagraphStyle(f"md_list_{left:.2f}_{w:.2f}", parent=body, leftIndent=left, firstLineIndent=-w)
+        out.append(Paragraph(mk + inline_md(item, link_color), st))
+    return out
+
+
+PROCESS_MIN_FIT = 0.85  # v0.9.7: a slide process may be scaled down to 85% after its lane padding is used up; below that it is an error
+
+
 def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=None,
                         bare_diagrams=False, fig_max_h=None, frame_none=False):
     """bare_diagrams / fig_max_h / frame_none are set only for `columns` cells that asked for a ratio, `bare` or `frame=none`:
@@ -1934,9 +1991,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             continue
 
         if kind == "list":
-            for l_idx, item in enumerate(blk["items"]):
-                prefix = f"{l_idx + 1}. " if blk.get("ordered") else "• "
-                story.append(Paragraph(prefix + inline_md(item, c["primary"]), style["body"]))
+            story.extend(_list_paragraphs(blk, style["body"], c["primary"]))
             story.append(Spacer(1, gap * 0.7))
             continue
 
@@ -1988,7 +2043,11 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             def _load(width_pt):
                 text, cap = build_svg_diagram(blk["variant"], blk["content"], width_pt, pal, presentation=presentation,
                                               orientation=orient, bare=frame_none,
-                                              fit_h=(max_h - 34.0) if fig_max_h else None)
+                                              fit_h=(max_h - 34.0) if fig_max_h else None,
+                                              label_scale=blk.get("label_scale", 1.0), text_factor=diagram_text_factor(tokens),
+                                              ladder=slide_ladder(tokens) if presentation else None,
+                                              stretch_h=stretch_h * width_pt / content_width if stretch_h else None,
+                                              proc_fit=(proc_fit[0] * width_pt / content_width, proc_fit[1]) if proc_fit else None)
                 with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as tf:
                     tf.write(text)
                     path = Path(tf.name)
@@ -2004,29 +2063,50 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 # v0.9.3: a slide matrix may be up to 340pt tall (svg_diagrams.MATRIX_LIMITS); give it the whole body under the
                 # headline so a tall one is scaled down to ~92% at most instead of the 0.78-of-frame box (~84%).
                 max_h = max(max_h, frame_height - slide_header_h - 16.0)
+            proc_fit = None
+            stretch_h = None
             drawing, caption = _load(content_width)
             if presentation and caption and blk["variant"] in ("process", "matrix"):
                 max_h -= 34.0  # a lane x step grid is tall: leave room for the caption line under it
-            if fig_max_h:
-                # height-fit (v0.9.2): lay the figure out on a narrower canvas, then scale it up uniformly, so its text grows with it.
-                # The largest factor whose scaled height still fits the cell wins (capped at 1.5x); a layout that no longer
-                # fits its own text at that width is skipped. Text never gets smaller than the k=1 layout.
-                best = None
-                k = 1.5
-                while k > 1.001:
-                    try:
-                        d2, c2 = _load(content_width / k)
-                    except Exception:  # noqa: BLE001 - too narrow for its text: try a smaller factor
-                        k -= 0.1
-                        continue
-                    if d2.height * (content_width / d2.width) <= max_h:
-                        best = (d2, c2)
-                        break
-                    k -= 0.1
-                if best is not None:
-                    drawing, caption = best
+            if presentation and blk["variant"] == "process":
+                # v0.9.7: fit the lane grid to the available height by its lane padding (text keeps its size); stretch only in
+                # a height-fit cell. svglib reads SVG units as px, so the drawn height at the text width is height * width ratio.
+                h_pt = drawing.height * (content_width / drawing.width)
+                # a full-width slide also holds the headline and lead, so keep 6pt in hand there (the slide fit would shrink it)
+                target = max_h if fig_max_h else max_h - 6.0
+                if h_pt > target + 0.5 or (fig_max_h and h_pt < target - 0.5):
+                    proc_fit = (target, bool(fig_max_h))
+                    drawing, caption = _load(content_width)
+            if presentation and fig_max_h and blk["variant"] in ("architecture", "schema"):
+                # v0.9.7 (16:9 only): fill a taller height-fit cell by widening the row gaps (text keeps its size; see build_svg_diagram)
+                if drawing.height * (content_width / drawing.width) < max_h - 0.5:
+                    stretch_h = max_h
+                    drawing, caption = _load(content_width)
+            # v0.9.7: no height-fit upscaling. Until v0.9.6 a figure in a height-fit cell was laid out narrower and scaled up
+            # (up to 1.5x), so its text grew and differed from slide to slide. Now text keeps its layout size; the figure is laid
+            # out at the cell width and only scaled down when it is taller than the cell (same as before).
             # svglib reads unitless SVG sizes as px (x0.75); scale back so 1 SVG unit = 1pt at the text width.
             scale = min(content_width / drawing.width, max_h / drawing.height)
+            fit = scale / (content_width / drawing.width)  # 1.0 = drawn at layout size; < 1 = scaled down to the height
+            if presentation and fit < 0.995:
+                # v0.9.7: a figure scaled down to the height used to come out narrower than its cell. Lay it out wider
+                # (cell width / fit) so the scaled-down figure spans the full width; wider rows wrap less, so repeat a few times.
+                lay_w = content_width
+                for _ in range(3):
+                    lay_w = lay_w / fit
+                    d2, c2 = _load(lay_w)
+                    f2 = min(1.0, max_h / (d2.height * (content_width / d2.width)))
+                    drawing, caption = d2, c2
+                    if f2 > 0.995:
+                        break
+                    fit = f2
+                scale = min(content_width / drawing.width, max_h / drawing.height)
+                fit = content_width / lay_w * min(1.0, max_h / (drawing.height * (content_width / drawing.width)))
+            if presentation and blk["variant"] == "process" and fit < PROCESS_MIN_FIT:
+                raise ValueError(
+                    f"diagram(process): the lane grid is {1 / fit:.2f}x the available height even with {PROCESS_MIN_LANE_PAD:g}pt lane "
+                    f"padding; drawing it would shrink its text to {fit:.0%} (limit {PROCESS_MIN_FIT:.0%}). Use fewer lanes or a wider cell, "
+                    f"or shorten descriptions to one line")
             svg_fl = SvgFlowable(drawing, drawing.width * scale, drawing.height * scale)
             svg_fl._rd_center = bare_diagrams  # a cell without a card: centre the figure when it is narrower than the cell
             items = [svg_fl]

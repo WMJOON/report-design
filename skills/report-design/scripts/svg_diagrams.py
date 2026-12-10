@@ -19,6 +19,18 @@ SVG_DIAGRAM_VARIANTS = {"architecture", "schema", "process", "matrix"}
 DOC_SIZES = {"title": 8.4, "body": 6.8, "label": 6.2, "group": 6.8, "eyebrow": 6.2,
              "head": 7.8, "field": 6.8, "value": 6.2, "chip": 5.2, "foot": 6.0, "legend": 6.0}
 SLIDE_SCALE = 1.45
+# v0.9.7 16:9 ladder (architecture, schema): role -> (ladder group, anchor role); the anchor gets the ladder size
+# (slide_ladder in diagram_components: title = body, zone = body, body = small), other roles keep their A4 ratio to it.
+# process and matrix are dense grids and are not laddered: process text = A4 x layout body / 8.9 (title 9.9, description 7.3pt
+# on 16:9; the ladder's 13/9pt made the 4-lane samples 1.3x too tall), matrix keeps A4 text (MATRIX_LIMITS are tuned there).
+SVG_LADDER = {"title": ("title", "title"), "head": ("title", "title"), "group": ("zone", "group"),
+              "body": ("body", "body"), "field": ("body", "body"), "label": ("body", "label"), "value": ("body", "body"),
+              "eyebrow": ("body", "body"), "chip": ("body", "body"), "foot": ("body", "body"), "legend": ("body", "body")}
+
+
+def ladder_sizes(ladder, roles, k=1.0):
+    """16:9 SVG sizes from the ladder (see SVG_LADDER), times the label scale k."""
+    return {r: DOC_SIZES[r] * ladder[g] / DOC_SIZES[a] * k for r, (g, a) in roles.items()}
 
 
 class SvgDiagramError(ValueError):
@@ -526,37 +538,51 @@ def _draw_edges(svg, routed):
     for e, pts in routed:
         color = p["accent"] if e["focal"] else p["muted"]
         svg.arrow(pts, color, 0.95 if e["focal"] else 0.8, dashed=e["dashed"])
+    placed = []  # label boxes already drawn (x0, y0, x1, y1): a later label never sits on an earlier one (v0.9.7)
+
+    def _box(cx, y, label, focal):
+        nl = len(_label_lines(label))
+        extra = (nl - 1) * s["label"] * 1.2
+        tw = _label_width(label, s["label"], focal)
+        return (cx - tw / 2 - 2.5, y - s["label"] * 0.95 - extra, cx + tw / 2 + 2.5, y - s["label"] * 0.95 + s["label"] * 1.35)
+
+    def _clear(bx):
+        return all(bx[2] + 2.0 <= q[0] or q[2] + 2.0 <= bx[0] or bx[3] + 2.0 <= q[1] or q[3] + 2.0 <= bx[1] for q in placed)
+
+    def _spots(e, sg):
+        """Label anchors (cx, y) along one segment, best first: the old choice (nearest the middle, off zone borders)."""
+        (xa, ya), (xb, yb) = sg
+        half = _label_width(e["label"], s["label"], e["focal"]) / 2 + 3.5
+        if abs(ya - yb) < 0.5:
+            edges_x = [x for rx, ry, rw, rh, _ in svg.regions if ry <= ya <= ry + rh for x in (rx, rx + rw)]
+            lo, hi = min(xa, xb) + half, max(xa, xb) - half
+            mid = (xa + xb) / 2
+            if lo > hi:
+                return [(mid, ya - 2.2)]
+            steps = [lo + (hi - lo) * k / 40 for k in range(41)]
+            free = [x for x in steps if all(abs(x - bx) > half for bx in edges_x)]
+            return [(x, ya - 2.2) for x in sorted(free or [mid], key=lambda x: abs(x - mid))]
+        edges_y = [y for rx, ry, rw, rh, _ in svg.regions if rx <= xa <= rx + rw for y in (ry, ry + rh)]
+        nl = len(_label_lines(e["label"]))
+        hh = s["label"] * 0.8 + (nl - 1) * s["label"] * 0.6
+        lo, hi = min(ya, yb) + hh, max(ya, yb) - hh
+        mid = (ya + yb) / 2
+        shift = s["label"] * 0.35 + (nl - 1) * s["label"] * 0.6
+        if lo > hi:
+            return [(xa, mid + shift)]
+        steps = [lo + (hi - lo) * k / 40 for k in range(41)]
+        free = [y for y in steps if all(abs(y - by) > hh for by in edges_y)]
+        return [(xa, y + shift) for y in sorted(free or [mid], key=lambda y: abs(y - mid))]
+
     for e, pts in routed:
         if not e["label"]:
             continue
-        segs = list(zip(pts, pts[1:]))
-        (xa, ya), (xb, yb) = max(segs, key=lambda sg: abs(sg[0][0] - sg[1][0]) + abs(sg[0][1] - sg[1][1]))
+        segs = sorted(zip(pts, pts[1:]), key=lambda sg: -(abs(sg[0][0] - sg[1][0]) + abs(sg[0][1] - sg[1][1])))
+        cands = [c for sg in segs for c in _spots(e, sg)]
+        cx, y = next((c for c in cands if _clear(_box(c[0], c[1], e["label"], e["focal"]))), cands[0])
+        placed.append(_box(cx, y, e["label"], e["focal"]))
         color = p["accent"] if e["focal"] else p["muted"]
-        half = _label_width(e["label"], s["label"], e["focal"]) / 2 + 3.5
-        if abs(ya - yb) < 0.5:
-            # slide the label along the segment so its box does not sit on a zone border
-            edges_x = [x for rx, ry, rw, rh, _ in svg.regions if ry <= ya <= ry + rh for x in (rx, rx + rw)]
-            lo, hi = min(xa, xb) + half, max(xa, xb) - half
-            cx = (xa + xb) / 2
-            if lo <= hi:
-                steps = [lo + (hi - lo) * k / 40 for k in range(41)]
-                free = [x for x in steps if all(abs(x - bx) > half for bx in edges_x)]
-                if free:
-                    cx = min(free, key=lambda x: abs(x - (xa + xb) / 2))
-            svg.label_box(cx, ya - 2.2, e["label"], s["label"], color, bold=e["focal"])
-        else:
-            edges_y = [y for rx, ry, rw, rh, _ in svg.regions if rx <= xa <= rx + rw for y in (ry, ry + rh)]
-            nl = len(_label_lines(e["label"]))
-            hh = s["label"] * 0.8 + (nl - 1) * s["label"] * 0.6
-            lo, hi = min(ya, yb) + hh, max(ya, yb) - hh
-            cy = (ya + yb) / 2
-            if lo <= hi:
-                steps = [lo + (hi - lo) * k / 40 for k in range(41)]
-                free = [y for y in steps if all(abs(y - by) > hh for by in edges_y)]
-                if free:
-                    cy = min(free, key=lambda y: abs(y - (ya + yb) / 2))
-            svg.label_box(xa, cy + s["label"] * 0.35 + (nl - 1) * s["label"] * 0.6, e["label"], s["label"],
-                          color, bold=e["focal"])
+        svg.label_box(cx, y, e["label"], s["label"], color, bold=e["focal"])
 
 
 def _wrap(text, size, limit, max_lines, path):
@@ -866,7 +892,7 @@ def _arch_title_lines(title, size, limit, path, presentation):
     return lines
 
 
-def build_architecture(data, width, palette, sizes, presentation=False):
+def build_architecture(data, width, palette, sizes, presentation=False, gap_extra=0.0):
     svg = _Svg(width, palette, sizes)
     p, s = palette, sizes
     pad = 10.0
@@ -900,6 +926,7 @@ def build_architecture(data, width, palette, sizes, presentation=False):
     node_h = (7.0 + (chip_h + 2.6 if chip_mode else 0.0) + s["title"] + (title_lines - 1) * title_lh
               + (4.0 + body_lines * (s["body"] + 2.4) if body_lines else 0) + 6.0)
     row_gap = max(node_h * 0.8, 22.0)
+    row_gap += min(gap_extra, row_gap)  # v0.9.7 height fit: a taller cell widens the row gaps, at most to 2x
     y0 = top + group_head + 8.0
     boxes = {}
     for n in data["nodes"]:
@@ -933,6 +960,12 @@ def build_architecture(data, width, palette, sizes, presentation=False):
             _draw_stripes(svg, b["x"], b["y"], b["h"], ks["band"], ks["stripes"], sk, 1.5 if sk > 1 else 3.5)
         ty = b["y"] + 7.0 + (chip_h + 2.6 if chip_mode else 0.0) + s["title"]
         tl = titles[n["title"]]
+        if not bodies[n["title"]]:
+            # v0.9.7: a node without a subtitle centres its name on the box's optical centre (below the chip in chip
+            # mode). One Hangul centre for every node, so boxes of the same height share one baseline.
+            area_top = b["y"] + (5.0 + chip_h if chip_mode else 0.0)
+            centre = (area_top + b["y"] + b["h"]) / 2
+            ty = centre + font_metrics.registered_font_mid("DS-Bold", "가") * s["title"] - (len(tl) - 1) * title_lh / 2
         for k, ln in enumerate(tl):
             svg.text(b["x"] + tx, ty + k * title_lh, ln, s["title"], p["ink"], bold=True)
         ty += (len(tl) - 1) * title_lh
@@ -946,14 +979,14 @@ def build_architecture(data, width, palette, sizes, presentation=False):
     end = bottom + 4.0
     if kstyle:
         end += 4.0 + _draw_kind_legend(svg, kstyle, end + 2.0, width, pad, "diagram(architecture).kinds")
-    if expanded and end > ARCH_SLIDE_EXPANDED_MAX_H:
+    if expanded and end > ARCH_SLIDE_EXPANDED_MAX_H and not gap_extra:  # judged on the natural height, not a cell fill
         raise SvgDiagramError(f"diagram(architecture): node text needs {title_lines} title and {body_lines} subtitle lines, so the "
                               f"diagram is {end:.0f}pt tall; 16:9 keeps text readable up to {ARCH_SLIDE_EXPANDED_MAX_H:.0f}pt. "
                               f"Use fewer rows, shorter titles or subtitles")
     return _finish(svg, data.get("eyebrow"), end)
 
 
-def build_schema(data, width, palette, sizes):
+def build_schema(data, width, palette, sizes, gap_extra=0.0):
     svg = _Svg(width, palette, sizes)
     p, s = palette, sizes
     pad = 10.0
@@ -977,7 +1010,7 @@ def build_schema(data, width, palette, sizes):
         heights[t["title"]] = h
     nrows = max(t["row"] for t in data["tables"])
     row_tops, y = [], top + 6.0
-    row_gap = 20.0
+    row_gap = 20.0 + min(gap_extra, 20.0)  # v0.9.7 height fit: a taller cell widens the row gaps, at most to 2x
     for r in range(1, nrows + 1):
         row_tops.append(y)
         hs = [heights[t["title"]] for t in data["tables"] if t["row"] == r] or [0]
@@ -1078,6 +1111,8 @@ PROCESS_LIMITS = {  # (min, max) per layout
 _PROC_KEY = re.compile(r"^[A-Za-z0-9]{1,4}$")
 PROCESS_SLIDE_SCALE = 1.0
 PROCESS_SLIDE_4LANE_PAD = 4.0  # vertical padding per lane on 16:9 when there are 4 lanes (3 or fewer keep 10)
+PROCESS_MIN_LANE_PAD = 4.0  # v0.9.7 height fit: lane padding may shrink to this before the figure is scaled down
+PROCESS_MAX_LANE_PAD = 36.0  # v0.9.7 height fit: a cell taller than the grid grows lane padding up to this (cards stay centred)
 DATA_CHIP_COLORS = ("blue", "green", "amber", "rose", "violet")  # visualization palette names, by declaration order
 
 
@@ -1451,7 +1486,7 @@ def _register_route(used, pts, dst_key, src_key=None):
             used.append(("v", a[0], min(a[1], b[1]), max(a[1], b[1]), dst_key, src_key))
 
 
-def build_process(data, width, palette, sizes, presentation=False, orientation="portrait"):
+def build_process(data, width, palette, sizes, presentation=False, orientation="portrait", lane_pad=None):
     _validate_process(data, presentation, orientation)
     svg = _Svg(width, palette, sizes)
     p, s = palette, sizes
@@ -1505,7 +1540,7 @@ def build_process(data, width, palette, sizes, presentation=False, orientation="
     node_hs = {id(nd): card_h(nd) for nd in nodes}
     node_h = max(node_hs.values())  # the lane is as tall as its tallest card; shorter cards are centred in it
     # 16:9 with 4 lanes: tighter lane padding so the grid keeps its text size when it is fitted to the slide height
-    lane_h = node_h + (PROCESS_SLIDE_4LANE_PAD if presentation and nl >= 4 else 10.0)
+    lane_h = node_h + (lane_pad if lane_pad is not None else (PROCESS_SLIDE_4LANE_PAD if presentation and nl >= 4 else 10.0))
     y0 = top + head_h
     ybot = y0 + nl * lane_h
     # lane bands, dividers, label column
@@ -2023,31 +2058,63 @@ def build_matrix(data, width, palette, sizes, presentation=False, orientation="p
     return _finish(svg, data.get("eyebrow"), end + 2.0)
 
 
-def build_svg_diagram(variant, body, width, palette, presentation=False, orientation="portrait", bare=False, fit_h=None):
+def build_svg_diagram(variant, body, width, palette, presentation=False, orientation="portrait", bare=False, fit_h=None,
+                      label_scale=1.0, text_factor=None, proc_fit=None, ladder=None, stretch_h=None):
     """Parse the fenced block body and return (svg_text, caption). bare=True drops the panel frame (fill and border).
-    fit_h (pt): the height a figure may take at full size when it sits in a slide column that fills the slide body (matrix guard)."""
-    svg_text, caption = _build_svg_diagram(variant, body, width, palette, presentation, orientation, fit_h)
+    fit_h (pt): the height a figure may take at full size when it sits in a slide column that fills the slide body (matrix guard).
+    text_factor: process text size over the A4 sizes (v0.9.7: layout body / 8.9; None = the old SLIDE_SCALE on slides)."""
+    svg_text, caption = _build_svg_diagram(variant, body, width, palette, presentation, orientation, fit_h, label_scale,
+                                           text_factor, proc_fit, ladder, stretch_h)
+    if label_scale != 1.0:
+        from diagram_components import check_label_floor  # lazy: keeps this module importable without reportlab
+        sizes_used = [float(v) for v in re.findall(r'font-size="([\d.]+)"', svg_text)]
+        if sizes_used:
+            check_label_floor(min(sizes_used), label_scale, f"diagram({variant})")
     if bare:
         svg_text = re.sub(r'<rect x="0\.4" y="0\.4" [^>]*/>', "", svg_text, count=1)
     return svg_text, caption
 
 
-def _build_svg_diagram(variant, body, width, palette, presentation=False, orientation="portrait", fit_h=None):
-    sizes = {k: v * (SLIDE_SCALE if presentation else 1.0) for k, v in DOC_SIZES.items()}
-    if variant == "architecture":
-        data = parse_architecture(body)
-        return build_architecture(data, width, palette, sizes, presentation), data.get("caption", "")
-    if variant == "schema":
-        data = parse_schema(body)
-        return build_schema(data, width, palette, sizes), data.get("caption", "")
+def _build_svg_diagram(variant, body, width, palette, presentation=False, orientation="portrait", fit_h=None,
+                       label_scale=1.0, text_factor=None, proc_fit=None, ladder=None, stretch_h=None):
+    k = label_scale  # v0.9.7 label=NN%: every text size shrinks; widths and wraps are measured from it (x1.0 is exact)
+    tf = text_factor if text_factor is not None else (SLIDE_SCALE if presentation else 1.0)
+    sizes = {k2: v * tf * k for k2, v in DOC_SIZES.items()}
+    if presentation and ladder and variant in ("architecture", "schema"):  # v0.9.7: 16:9 text from the body/small ladder
+        sizes = ladder_sizes(ladder, SVG_LADDER, k)
+    if variant in ("architecture", "schema"):
+        parse, build = (parse_architecture, build_architecture) if variant == "architecture" else (parse_schema, build_schema)
+        extra = {"presentation": presentation} if variant == "architecture" else {}
+        data = parse(body)
+        out = build(data, width, palette, sizes, **extra)
+        rows = max(n["row"] for n in (data["nodes"] if variant == "architecture" else data["tables"]))
+        if stretch_h and rows > 1:
+            # v0.9.7 height fit with fixed text: a taller cell is filled by wider row gaps (each at most doubled); what is
+            # left over stays below the figure (top-aligned). One row has no gap to widen.
+            h0 = float(re.search(r'<svg[^>]*height="([\d.]+)"', out).group(1))
+            if stretch_h > h0 + 0.5:
+                out = build(parse(body), width, palette, sizes, gap_extra=(stretch_h - h0) / (rows - 1), **extra)
+        return out, data.get("caption", "")
     if variant == "process":
-        if presentation:  # a lane x step grid is tall: slides use a smaller scale so 3 lanes plus headline and lead fit one slide
-            sizes = {k: v * PROCESS_SLIDE_SCALE for k, v in DOC_SIZES.items()}
+        if presentation and text_factor is None:  # legacy: a lane x step grid kept A4 text on slides
+            sizes = {k2: v * PROCESS_SLIDE_SCALE * k for k2, v in DOC_SIZES.items()}
         data = parse_process(body)
-        return build_process(data, width, palette, sizes, presentation, orientation), data.get("caption", "")
+        out = build_process(data, width, palette, sizes, presentation, orientation)
+        if proc_fit:
+            # v0.9.7 height fit with fixed text: lane padding absorbs the difference to the target height. It shrinks (down to
+            # PROCESS_MIN_LANE_PAD) when the grid is too tall and, in a height-fit cell (stretch), grows (up to
+            # PROCESS_MAX_LANE_PAD) when the cell is taller. Whatever is still too tall is scaled down by the caller as before.
+            target, stretch = proc_fit
+            base = PROCESS_SLIDE_4LANE_PAD if presentation and len(data["lanes"]) >= 4 else 10.0
+            h0 = float(re.search(r'<svg[^>]*height="([\d.]+)"', out).group(1))
+            pad = base + (target - h0) / len(data["lanes"])
+            pad = max(PROCESS_MIN_LANE_PAD, min(pad, PROCESS_MAX_LANE_PAD if stretch else base))
+            if abs(pad - base) > 0.01:
+                out = build_process(parse_process(body), width, palette, sizes, presentation, orientation, lane_pad=pad)
+        return out, data.get("caption", "")
     if variant == "matrix":
-        if presentation:  # like process: a dense grid keeps document-size text on slides
-            sizes = {k: v * PROCESS_SLIDE_SCALE for k, v in DOC_SIZES.items()}
+        if presentation:  # exception (v0.9.7): a dense grid keeps document-size text on slides; MATRIX_LIMITS are tuned at it
+            sizes = {k2: v * PROCESS_SLIDE_SCALE * k for k2, v in DOC_SIZES.items()}
         data = parse_matrix(body)
         return build_matrix(data, width, palette, sizes, presentation, orientation, fit_h), data.get("caption", "")
     raise SvgDiagramError(f"unsupported svg diagram variant '{variant}'")

@@ -123,9 +123,19 @@ def _check_accent_budget(items, path, max_accents=2):
         )
 
 
-def validate_diagram(data, layout_name, path):
+def scaled_limits(limits, label=1.0):
+    """label=NN% (v0.9.7): text-length limits (characters) grow as 1/label, rounded down, because the same width
+    holds that many more characters at the smaller size. Counts (*_min / *_max: steps, levels, children) stay:
+    they are density and height budgets, not text fit. `title` stays: it is drawn outside the diagram at full size."""
+    if label == 1.0:
+        return limits
+    return {k: (int(v / label + 1e-9) if isinstance(v, int) and not isinstance(v, bool)
+                and not k.endswith(("_min", "_max")) and k != "title" else v) for k, v in limits.items()}
+
+
+def validate_diagram(data, layout_name, path, label=1.0):
     """Validate diagram component schema, editorial density, and accent budget."""
-    limits = DIAGRAM_LIMITS[layout_name]
+    limits = scaled_limits(DIAGRAM_LIMITS[layout_name], label)
     variant = data.get("variant")
     if variant not in DIAGRAM_VARIANTS:
         raise ValueError(
@@ -298,8 +308,92 @@ def validate_diagram(data, layout_name, path):
             _require_str(node, "body", limits["node_body"], npath, required=False)
 
 
-def _diagram_styles(dp, presentation):
-    scale = 1.35 if presentation else 1.0
+# Label scale (```diagram <variant> label=85%, v0.9.7): every text role is multiplied by it; boxes are
+# measured from the scaled text, so fewer wrapped lines give shorter boxes. Shrink only (70..100%), and
+# no text may come out smaller than LABEL_MIN_PT. The floor sits one ~15% step below the smallest text the
+# limits already print (a slide matrix chip of 5.2pt drawn at ~90%, ~4.7pt).
+LABEL_SCALE_RANGE = (70, 100)
+LABEL_MIN_PT = 4.0
+
+
+def check_label_floor(min_pt, scale, what):
+    """min_pt: the smallest text size at the requested scale. Raise when it is below LABEL_MIN_PT."""
+    if min_pt < LABEL_MIN_PT - 1e-6:
+        base = min_pt / scale
+        need = math.ceil(LABEL_MIN_PT / base * 100 - 1e-9)
+        raise ValueError(f"{what}: label={round(scale * 100)}% makes the smallest text {min_pt:.2f}pt, below the "
+                         f"{LABEL_MIN_PT:.1f}pt floor (its 100% size is {base:.2f}pt); use label={need}% or more")
+
+
+DIAGRAM_REF_BODY = 8.9  # A4 body size (pt) the diagram text ladder is tuned at
+
+
+def diagram_text_factor(tokens):
+    """Layout body / 8.9 (A4 and A4 landscape exactly 1.0, 16:9 10.5pt body -> 1.18). v0.9.7: used for 16:9 `process` text
+    (a dense grid, so it keeps its A4 hierarchy scaled to the body instead of the slide ladder, see slide_ladder). Until v0.9.6
+    slides used a fixed 1.35 for native and 1.45 for SVG diagram text."""
+    try:
+        return float(tokens["typography"]["body"]["size"]) / DIAGRAM_REF_BODY
+    except (KeyError, TypeError, ValueError):
+        return 1.0
+
+
+def slide_ladder(tokens):
+    """16:9 diagram text targets (pt) from the layout's typography (v0.9.7): node titles = body, group / zone labels = body,
+    node subtitles and edge labels = small, captions = small x 8/9 (10.5 / 10.5 / 9 / 8 on the 16:9 layout). None when the
+    layout has no body/small sizes (the A4 ladder is then used)."""
+    try:
+        b = float(tokens["typography"]["body"]["size"])
+        sm = float(tokens["typography"]["small"]["size"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return {"title": b, "zone": b, "body": sm, "caption": sm * 8.0 / 9.0}
+
+
+# role -> (ladder group, anchor role). On 16:9 the anchor role of a group gets the ladder size and every other role of the
+# group keeps its A4 ratio to the anchor, so the hierarchy inside a family stays as tuned on A4.
+NATIVE_LADDER = {
+    **{k: ("title", "node_title") for k in ("node_title", "node_title_accent", "node_title_sm", "subcard_title", "pipe_title", "center")},
+    **{k: ("zone", "zone_title") for k in ("zone_title", "zone_title_accent")},
+    **{k: ("body", "node_body") for k in ("node_body", "node_body_ink", "node_footer", "node_footer_accent", "node_caption", "pill",
+                                          "subcard_body", "pipe_slot_label", "pipe_slot_value", "pipe_slot_value_accent", "layer_item",
+                                          "eyebrow", "node_eyebrow", "node_eyebrow_accent", "pipe_eyebrow", "pipe_eyebrow_accent")},
+    "caption": ("caption", "caption"),
+}
+EXT_LADDER = {
+    **{k: ("title", "title") for k in ("title", "title_acc", "title_sm", "title_sm_acc", "c_title", "c_title_acc")},
+    **{k: ("body", "body") for k in ("body", "body_sm", "date", "date_acc", "c_value", "c_center", "chip", "chip_acc", "axis", "axis_r",
+                                     "col_head", "crit", "cell")},
+}
+
+
+def _laddered(a4, groups, ladder, label=1.0):
+    """16:9 styles from the A4 ones: each role scaled so its group's anchor hits the ladder size (x label scale)."""
+    out = {}
+    for k, st in a4.items():
+        g, anchor = groups[k]
+        f = ladder[g] / a4[anchor].fontSize * label
+        out[k] = ParagraphStyle(st.name + "_16", parent=st, fontSize=st.fontSize * f, leading=st.leading * f)
+    return out
+
+
+def diagram_styles_for(dp, presentation, label=1.0, tokens=None):
+    """Native diagram styles: A4 ladder (unchanged) or, on 16:9, the body/small ladder (v0.9.7)."""
+    ladder = slide_ladder(tokens) if (presentation and tokens is not None) else None
+    if ladder is None:
+        return _diagram_styles(dp, presentation, label)
+    return _laddered(_diagram_styles(dp, False), NATIVE_LADDER, ladder, label)
+
+
+def ext_styles_for(dp, presentation, label=1.0, tokens=None):
+    ladder = slide_ladder(tokens) if (presentation and tokens is not None) else None
+    if ladder is None:
+        return _ext_styles(dp, presentation, label)
+    return _laddered(_ext_styles(dp, False), EXT_LADDER, ladder, label)
+
+
+def _diagram_styles(dp, presentation, label=1.0, text=None):
+    scale = (text if text is not None else (1.35 if presentation else 1.0)) * label
 
     def ps(name, font, size, leading, color, align=TA_LEFT):
         return ParagraphStyle(
@@ -906,8 +1000,8 @@ def _validate_extended(data, limits, path):
         _require_str(data, "center_label", L["venn_center"], path, required=False)
 
 
-def _ext_styles(dp, presentation):
-    scale = 1.35 if presentation else 1.0
+def _ext_styles(dp, presentation, label=1.0, text=None):
+    scale = (text if text is not None else (1.35 if presentation else 1.0)) * label
 
     def ps(name, font, size, leading, color, align=TA_LEFT):
         return ParagraphStyle(
@@ -980,7 +1074,12 @@ class DiagramFlowable(Flowable):
         self.white = tokens["color"]["white"]
         self.presentation = presentation
         self.target_height = target_height
-        self.styles = _diagram_styles(self.dp, presentation)
+        self.label = float(data.get("label_scale", 1.0))
+        self.styles = diagram_styles_for(self.dp, presentation, self.label, tokens)
+        if self.label != 1.0:
+            ext = ext_styles_for(self.dp, presentation, self.label, tokens)
+            smallest = min(st.fontSize for st in list(self.styles.values()) + list(ext.values()))
+            check_label_floor(smallest, self.label, f"diagram({data.get('variant')})")
         self.width = 0
         self.height = 0
         self._layout = {}
@@ -1008,7 +1107,7 @@ class DiagramFlowable(Flowable):
         elif variant == "cycle":
             body_h, detail = self._measure_cycle(inner_w)
         elif variant in EXTENDED_DIAGRAM_VARIANTS:
-            self.xs = _ext_styles(self.dp, self.presentation)
+            self.xs = ext_styles_for(self.dp, self.presentation, self.label, self.tokens)
             body_h, detail = getattr(self, f"_measure_{variant}")(inner_w)
         else:
             raise ValueError(f"Unsupported diagram variant: {variant}")

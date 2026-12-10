@@ -256,6 +256,7 @@ center: 지속 자산화
 - `sample-process.md`: A4 2쪽 `process` 다이어그램 (담당 조직 lane, 데이터 칩, 검수 게이트, 개념 참조 `~이름`)
 - `sample-process-slides.md`: 16:9 3장 `process` 발표 자료 (표지, 레인 3개·단계 7개 `process` 다이어그램, 개념 참조 구조도)
 - `sample-landscape-diagrams.md`: A4 가로 3쪽 다이어그램 문서 (`process`, `architecture`, `compare`, `timeline`, `gantt`를 쪽마다 제목과 함께 배치)
+- `sample-label-scale.md`, `sample-label-scale-slides.md`: 다이어그램 라벨 배율(```` ```diagram tree label=85% ````) 100%·85%·70% 비교 가상 예시. 글자가 줄면 상자도 다시 계산되고, 4.0pt 아래로는 내려가지 않습니다(A4의 칩 있는 SVG와 16:9 matrix는 약 77% 이상, 오류가 가능한 최소값을 알려 줌)
 - `sample-leader.md`, `sample-leader-slides.md`: 목차·그림 목록 점선 리더(`- 이름 {page=12}`)와 표 열 정렬(`|---:|`, `|:---:|`) 가상 예시. A4·가로·16:9, `columns 3` 칸 안 동작 포함
 - `sample-landscape-matrix.md`: A4 가로 1쪽 `matrix` 문서 (가상 요청 유형 12행 × 주문 단계 5열, 값별 색 칩·참조 표기·범례, [샘플 PDF](docs/samples/sample-landscape-matrix-a4.pdf))
 - `sample-concepts.md` + `sample-concepts.ttl`: A4 1쪽, 개념 TTL을 `concepts:`로 가리켜 `~이름` 노드에 라벨과 색 지정
@@ -268,6 +269,8 @@ center: 지속 자산화
 다이어그램은 [cathrynlavery/diagram-design](https://github.com/cathrynlavery/diagram-design)의 에디토리얼 원칙을 따릅니다.
 
 - 그림자와 그라데이션 없이 평평한 선과 면으로만 구조를 보여 줍니다. 노드 카드도 기본은 그림자 없이 테두리만 그리고(v0.9.5), 꼭 필요하면 ```` ```diagram tree shadow=on ````처럼 다이어그램마다 옅은 그림자를 켤 수 있습니다(SVG 다이어그램 process·matrix·architecture·schema 제외).
+- 16:9 다이어그램 글자는 레이아웃 본문 크기에서 정합니다(v0.9.7). 노드 제목과 그룹 라벨은 본문(10.5pt), 부제와 연결선 라벨은 small(9pt), 캡션은 8pt이고, 네이티브와 SVG가 같습니다. A4는 그대로입니다. 칸에 맞출 때 글자를 키우지 않고 간격만 늘립니다. process와 matrix는 조밀한 격자라 예외로 두었습니다.
+- 목록 항목이 길어 줄이 바뀌면 둘째 줄부터 첫 글자 위치에서 시작합니다(hanging indent, v0.9.7). 번호는 오른쪽에 맞춰 `9.`와 `10.`의 본문 시작이 같습니다.
 - 강조색은 다이어그램마다 핵심 노드 1~2개에만 씁니다.
 - 외부 그림 없이 ReportLab 벡터와 Noto Sans KR로 직접 그려서, 인쇄해도 화면에서 봐도 선명합니다.
 

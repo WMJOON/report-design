@@ -153,9 +153,11 @@ def geometry(kind, body, head):
     figs, stacks = [], []
     orig_stack_wrap, orig_diag_wrap = rm.FlowableStack.wrap, rm.DiagramFlowable.wrap
 
+    last = {}  # id(stack) -> (stack, w, h) of its LAST wrap: earlier wraps may be superseded by the slide fill pass
+
     def stack_wrap(self, w, h):
         r = orig_stack_wrap(self, w, h)
-        stacks.append((r[0], r[1], list(self.children)))
+        last[id(self)] = (self, r[0], r[1])
         return r
 
     def diag_wrap(self, w, h):
@@ -170,7 +172,8 @@ def geometry(kind, body, head):
     finally:
         rm.FlowableStack.wrap, rm.DiagramFlowable.wrap = orig_stack_wrap, orig_diag_wrap
         sys.argv = saved
-    return stacks
+    # final cell sizes vs the figures' final sizes (both read after the whole document is built)
+    return [(w, h, list(st.children)) for st, w, h in last.values()]
 
 
 for kind, body in (("tree", TREE), ("process", PROC), ("matrix", MATRIX), ("architecture", ARCH)):
