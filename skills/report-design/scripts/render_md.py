@@ -22,7 +22,8 @@ from diagram_components import (
 from PIL import Image as PILImage
 from pypdf import PdfReader
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT
+from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+from reportlab import rl_config
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.graphics import renderPDF
@@ -193,6 +194,74 @@ def inline_md(text, accent_hex=None):
         color_attr = f' color="{accent_hex}"' if accent_hex else ""
         text = text.replace(f"\x00CODE{idx}\x00", f'<font name="DS-Semibold"{color_attr}>{code}</font>')
     return text.replace("\\n", "<br/>").replace("\n", "<br/>")
+
+
+# A list item ending in `{page=12}` is a leader line: name, dotted leader, right-aligned page.
+_PAGE_MARK = re.compile(r"\s*\{page=\s*([^{}\s][^{}]{0,15}?)\s*\}\s*$")
+
+
+class LeaderLine(Flowable):
+    """Table-of-contents line: `name ······ 12`.
+
+    The name wraps inside (width - page number - minimum leader); the dotted leader and the
+    page number sit on the name's last line, the number flush with the right edge. Dots are
+    placed on a grid counted from the right edge so stacked lines line up.
+    """
+
+    def __init__(self, text_xml, page, style, indent=0.0, dot_color=None):
+        super().__init__()
+        self.para = Paragraph(text_xml, style)
+        self.page = page
+        self.style = style
+        self.indent = indent
+        self.dot_color = dot_color or style.textColor
+
+    def wrap(self, avail_width, avail_height):
+        fs = self.style.fontSize
+        self.num_w = pdfmetrics.stringWidth(self.page, self.style.fontName, fs)
+        self.gap = fs * 0.5
+        self.min_lead = fs * 2.0
+        self.text_w = max(fs * 4.0, avail_width - self.indent - self.num_w - 2 * self.gap - self.min_lead)
+        _, h = self.para.wrap(self.text_w, avail_height)
+        self.width, self.height = avail_width, h
+        return avail_width, h
+
+    def getSpaceBefore(self):
+        return self.style.spaceBefore
+
+    def getSpaceAfter(self):
+        return self.style.spaceAfter
+
+    def _last_line(self):
+        """(x where the last line's text ends, baseline y of the last line) in flowable coordinates."""
+        bl = self.para.blPara
+        lines = bl.lines
+        last = lines[-1]
+        extra = last[0] if bl.kind == 0 else last.extraSpace
+        first = bl if bl.kind == 0 else lines[0]
+        off = first.fontSize if rl_config.paraFontSizeHeightOffset else getattr(first, "ascent", first.fontSize)
+        base = self.para.height - off - (len(lines) - 1) * self.style.leading
+        return self.indent + self.text_w - extra, base
+
+    def draw(self):
+        c = self.canv
+        self.para.drawOn(c, self.indent, 0)
+        end_x, base = self._last_line()
+        fs = self.style.fontSize
+        c.saveState()
+        c.setFont(self.style.fontName, fs)
+        c.setFillColor(self.style.textColor)
+        c.drawRightString(self.width, base, self.page)
+        c.setFillColor(self.dot_color)
+        pitch = fs * 0.5
+        dot_w = pdfmetrics.stringWidth(".", self.style.fontName, fs)
+        x = self.width - self.num_w - self.gap - dot_w
+        self.dots = 0
+        while x >= end_x + self.gap:
+            c.drawString(x, base, ".")
+            self.dots += 1
+            x -= pitch
+        c.restoreState()
 
 
 class AccentBlock(Flowable):
@@ -786,6 +855,12 @@ def parse_markdown(md_text, mode):
                 return [c.strip() for c in r.split("|")]
 
             header = _split_row(lines[i])
+            seps = _split_row(lines[i + 1])
+            aligns = []
+            for sp in seps[: len(header)]:
+                sp = sp.replace(" ", "")
+                aligns.append("center" if sp.startswith(":") and sp.endswith(":") and len(sp) > 1
+                              else "right" if sp.endswith(":") else "left")
             i += 2
             rows = []
             while i < len(lines) and lines[i].strip() and "|" in lines[i]:
@@ -794,7 +869,10 @@ def parse_markdown(md_text, mode):
                     row += [""] * (len(header) - len(row))
                 rows.append(row[: len(header)])
                 i += 1
-            blocks.append({"kind": "table", "columns": header, "rows": rows})
+            tblk = {"kind": "table", "columns": header, "rows": rows}
+            if any(a != "left" for a in aligns):
+                tblk["align"] = aligns + ["left"] * (len(header) - len(aligns))
+            blocks.append(tblk)
             pending_dds = None
             continue
 
@@ -813,11 +891,20 @@ def parse_markdown(md_text, mode):
         if re.match(r"^([-*]|\d+\.)\s+", stripped):
             items = []
             ordered = bool(re.match(r"^\d+\.\s+", stripped))
+            leader = []  # (page or None, indent level) per item; kept only if some item has {page=..}
             while i < len(lines) and re.match(r"^\s*([-*]|\d+\.)\s+", lines[i]):
-                txt = re.sub(r"^\s*([-*]|\d+\.)\s+", "", lines[i]).strip()
+                raw = lines[i].replace("\t", "    ")
+                txt = re.sub(r"^\s*([-*]|\d+\.)\s+", "", raw).strip()
+                pm = _PAGE_MARK.search(txt)
+                if pm:
+                    txt = txt[:pm.start()].rstrip()
+                leader.append((pm.group(1).strip() if pm else None, min(3, (len(raw) - len(raw.lstrip(" "))) // 2)))
                 items.append(txt)
                 i += 1
-            blocks.append({"kind": "list", "ordered": ordered, "items": items})
+            blk_l = {"kind": "list", "ordered": ordered, "items": items}
+            if any(pg for pg, _ in leader):
+                blk_l["leader"] = leader
+            blocks.append(blk_l)
             pending_dds = None
             continue
 
@@ -1791,8 +1878,19 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             continue
 
         if kind == "table":
-            header = [Paragraph(table_cell_md(v), style["table_header"]) for v in blk["columns"]]
-            rows = [[Paragraph(table_cell_md(v, c["primary"]), style["small"]) for v in r] for r in blk["rows"]]
+            aligns = blk.get("align")
+            if aligns:
+                # |---:| right, |:---:| centre: per-column copies of the cell styles.
+                _al = {"left": TA_LEFT, "center": TA_CENTER, "right": TA_RIGHT}
+
+                def _cs(base, j):
+                    return ParagraphStyle(f"{base.name}_{aligns[j]}", parent=base, alignment=_al[aligns[j]])
+                header = [Paragraph(table_cell_md(v), _cs(style["table_header"], j)) for j, v in enumerate(blk["columns"])]
+                rows = [[Paragraph(table_cell_md(v, c["primary"]), _cs(style["small"], j)) for j, v in enumerate(r)]
+                        for r in blk["rows"]]
+            else:
+                header = [Paragraph(table_cell_md(v), style["table_header"]) for v in blk["columns"]]
+                rows = [[Paragraph(table_cell_md(v, c["primary"]), style["small"]) for v in r] for r in blk["rows"]]
             col_ws = blk.get("col_widths") or _smart_col_widths(blk["columns"], blk["rows"], content_width)
             col_ws = _snap_to_grid(col_ws, content_width, TABLE_GRID)
             tbl = Table([header] + rows, colWidths=col_ws, repeatRows=1)
@@ -1816,6 +1914,23 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             tbl._rd_fig = GLUE_TABLES
             story.append(tbl)
             story.append(Spacer(1, gap))
+            continue
+
+        if kind == "list" and blk.get("leader"):
+            # Leader list (table of contents, list of figures): no bullets, nested items indented.
+            n_top = 0
+            for item, (page, lvl) in zip(blk["items"], blk["leader"]):
+                prefix = ""
+                if blk.get("ordered") and lvl == 0:
+                    n_top += 1
+                    prefix = f"{n_top}. "
+                xml = prefix + inline_md(item, c["primary"])
+                indent = lvl * style["body"].fontSize * 1.5
+                if page:
+                    story.append(LeaderLine(xml, page, style["body"], indent=indent, dot_color=_hex(c["muted"])))
+                else:
+                    story.append(Paragraph(xml, ParagraphStyle("md_leader_plain", parent=style["body"], leftIndent=indent)))
+            story.append(Spacer(1, gap * 0.7))
             continue
 
         if kind == "list":

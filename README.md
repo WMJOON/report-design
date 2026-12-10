@@ -256,6 +256,7 @@ center: 지속 자산화
 - `sample-process.md`: A4 2쪽 `process` 다이어그램 (담당 조직 lane, 데이터 칩, 검수 게이트, 개념 참조 `~이름`)
 - `sample-process-slides.md`: 16:9 3장 `process` 발표 자료 (표지, 레인 3개·단계 7개 `process` 다이어그램, 개념 참조 구조도)
 - `sample-landscape-diagrams.md`: A4 가로 3쪽 다이어그램 문서 (`process`, `architecture`, `compare`, `timeline`, `gantt`를 쪽마다 제목과 함께 배치)
+- `sample-leader.md`, `sample-leader-slides.md`: 목차·그림 목록 점선 리더(`- 이름 {page=12}`)와 표 열 정렬(`|---:|`, `|:---:|`) 가상 예시. A4·가로·16:9, `columns 3` 칸 안 동작 포함
 - `sample-landscape-matrix.md`: A4 가로 1쪽 `matrix` 문서 (가상 요청 유형 12행 × 주문 단계 5열, 값별 색 칩·참조 표기·범례, [샘플 PDF](docs/samples/sample-landscape-matrix-a4.pdf))
 - `sample-concepts.md` + `sample-concepts.ttl`: A4 1쪽, 개념 TTL을 `concepts:`로 가리켜 `~이름` 노드에 라벨과 색 지정
 - `sample-architecture-schema.md`: A4 2쪽 구조도(`architecture`)·스키마(`schema`) 예시와 `~종류` 표식 범례

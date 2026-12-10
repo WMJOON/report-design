@@ -49,9 +49,10 @@ footer_right: 2099.12.31
 | `> [!decision] 제목` | Dark-navy left badge box |
 | `> [!hypothesis] 제목` | Accent-bordered tinted proposition box |
 | `> [!important\|note\|tip] 제목` or `> ...` | Accent left-rule callout |
-| `\| col1 \| col2 \|` | Navy-header table with auto-proportioned column widths |
+| `\| col1 \| col2 \|` | Navy-header table with auto-proportioned column widths. Column alignment from the separator row (v0.9.6): `\|---\|`/`\|:---\|` left, `\|---:\|` right (numbers), `\|:---:\|` centre; header and body cells follow it |
 | `- [ ] item` / `- [x] item` | Two-column checklist grid |
 | `- item` / `1. item` | Bullet / numbered list |
+| `- 이름 {page=12}` | Leader line for a table of contents or list of figures (v0.9.6): `이름 ······ 12`, page flush right, dotted leader between. A list with any `{page=…}` item drops its bullets; 2-space indents nest (≤3 levels); items without `{page=…}` print as plain lines. The value is any short text (`12`, `A-1`, `iv`, ≤16 chars) and must end the line. A long name wraps and the leader and number go on its last line. Works in A4, landscape, 16:9 and inside `columns 2/3` cells. The explicit `{page=…}` mark is used instead of a trailing `\| 12` because list items and diagram rows already use `\|` as a separator |
 | ```` ```metrics ```` | 2–3 column KPI / risk metric row (`label \| value \| caption`) |
 | ```` ```diagram <variant> ```` | Native vector diagram (`steps`, `boundary`, `pipeline`, `layers`, `cycle`; extended: `timeline`, `gantt`, `quadrant`, `compare`, `tree`, `funnel`, `pyramid`, `venn`; maps: `architecture`, `schema`, `process`, `matrix`; charts: `bar`, `dot`, `line` — see §5) |
 | ```` ```columns 2 ```` / ```` ```columns 3 ```` | 2-column or 3-column layout separated by `\|\|\|` (mix prose, lists, callouts, images, or diagrams). Options after the count: a grid ratio `4/6` or `2:3`, and `bare` — see "Columns on the layout grid" below |
