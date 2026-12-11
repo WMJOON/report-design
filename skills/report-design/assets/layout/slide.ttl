@@ -34,6 +34,9 @@ rd:SlideLayout a rd:Layout ;
     # leftover space centers the row (diagrams) or stays below the grid (text cards).
     rd:diagramCardMaxGrowth "1.6"^^xsd:decimal ;
     rd:textCardMaxGrowth "1.35"^^xsd:decimal ;
+    # v0.9.11: fill=height default for architecture/schema/process/matrix/tree (a fence's fill=height|off overrides).
+    # Off: a figure keeps its natural height. On: its frame reaches the bottom of the slide body or cell, text size kept.
+    rd:diagramFillHeight "false"^^xsd:boolean ;
 
     # Fixed slide typography (Cover > Headline > Subhead > Body > Small)
     rd:hasTypography

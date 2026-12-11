@@ -313,7 +313,7 @@ def validate_diagram(data, layout_name, path, label=1.0):
 # no text may come out smaller than LABEL_MIN_PT. The floor sits one ~15% step below the smallest text the
 # limits already print (a slide matrix chip of 5.2pt drawn at ~90%, ~4.7pt).
 LABEL_SCALE_RANGE = (70, 100)
-LABEL_MIN_PT = 4.0
+from ratio_fit import FIT_PASSES, LABEL_MIN_PT, FitOverflow, RatioFit  # noqa: E402,F401  (v0.9.11: shared with SVG)
 
 
 class LabelFloorError(ValueError):
@@ -362,21 +362,24 @@ def layout_ladder(tokens):
 slide_ladder = layout_ladder  # v0.9.7 name
 
 
-# role -> (ladder group, anchor role). The anchor role of a group gets the ladder size and every other role of the group
-# keeps its tuned ratio to the anchor, so the hierarchy inside a family stays as tuned (v0.9.9: on every layout).
-NATIVE_LADDER = {
-    **{k: ("title", "node_title") for k in ("node_title", "node_title_accent", "node_title_sm", "subcard_title", "pipe_title", "center")},
-    **{k: ("zone", "zone_title") for k in ("zone_title", "zone_title_accent")},
-    **{k: ("body", "node_body") for k in ("node_body", "node_body_ink", "node_footer", "node_footer_accent", "node_caption", "pill",
-                                          "subcard_body", "pipe_slot_label", "pipe_slot_value", "pipe_slot_value_accent", "layer_item",
-                                          "eyebrow", "node_eyebrow", "node_eyebrow_accent", "pipe_eyebrow", "pipe_eyebrow_accent")},
-    "caption": ("caption", "caption"),
-}
-EXT_LADDER = {
-    **{k: ("title", "title") for k in ("title", "title_acc", "title_sm", "title_sm_acc", "c_title", "c_title_acc")},
-    **{k: ("body", "body") for k in ("body", "body_sm", "date", "date_acc", "c_value", "c_center", "chip", "chip_acc", "axis", "axis_r",
-                                     "col_head", "crit", "cell")},
-}
+# role -> (ladder step, anchor role), v0.9.11: every diagram text is one of three steps (layout_ladder): title = layout
+# body, sub = layout small (subtitles, values, edge labels), meta = small x 8/9 (eyebrows, chips, legends, captions, axis
+# ticks, dates). Each role is its own anchor, so it gets its step size exactly; the tuned A4 sizes no longer set ratios.
+def _steps(title=(), sub=(), meta=()):
+    return {**{k: ("title", k) for k in title}, **{k: ("body", k) for k in sub}, **{k: ("caption", k) for k in meta}}
+
+
+NATIVE_LADDER = _steps(
+    title=("node_title", "node_title_accent", "node_title_sm", "subcard_title", "pipe_title", "center", "zone_title",
+           "zone_title_accent"),
+    sub=("node_body", "node_body_ink", "node_footer", "node_footer_accent", "subcard_body", "pipe_slot_value",
+         "pipe_slot_value_accent", "layer_item", "pill"),
+    meta=("eyebrow", "node_eyebrow", "node_eyebrow_accent", "pipe_eyebrow", "pipe_eyebrow_accent", "pipe_slot_label",
+          "node_caption", "caption"))
+EXT_LADDER = _steps(
+    title=("title", "title_acc", "title_sm", "title_sm_acc", "c_title", "c_title_acc"),
+    sub=("body", "body_sm", "c_value", "c_center", "cell", "crit"),
+    meta=("date", "date_acc", "chip", "chip_acc", "axis", "axis_r", "col_head"))
 
 
 def _laddered(a4, groups, ladder, label=1.0):
@@ -434,8 +437,8 @@ def _diagram_styles(dp, presentation, label=1.0, text=None):
         "node_footer_accent": ps("dg_nfooter_acc", "DS-Semibold", 7.6, 10.4, dp["accent"]),
         "node_caption": ps("dg_ncaption", "DS-Regular", 6.7, 9.4, dp["muted"]),
         "pill": ps("dg_pill", "DS-Semibold", 7.1, 9.6, dp["ink"]),
-        "zone_title": ps("dg_ztitle", "DS-Bold", 8.2, 11.0, dp["ink"]),
-        "zone_title_accent": ps("dg_ztitle_acc", "DS-Bold", 8.2, 11.0, dp["accent"]),
+        "zone_title": ps("dg_ztitle", "DS-Semibold", 8.2, 11.0, dp["muted"]),  # v0.9.11: node titles are Bold ink
+        "zone_title_accent": ps("dg_ztitle_acc", "DS-Semibold", 8.2, 11.0, dp["accent"]),
         "subcard_title": ps("dg_stitle", "DS-Bold", 7.8, 10.4, dp["ink"]),
         "subcard_body": ps("dg_sbody", "DS-Regular", 7.0, 9.8, dp["muted"]),
         "pipe_eyebrow": ps("dg_peyebrow", "DS-Semibold", 6.3, 8.6, dp["soft"]),
@@ -1103,6 +1106,14 @@ class DiagramFlowable(Flowable):
         self.presentation = presentation
         self.target_height = target_height
         self.label = float(data.get("label_scale", 1.0))
+        self.fit = 1.0  # v0.9.11: text scale of the ratio fit (multiplies the label scale); 1.0 = layout size
+        self.fit_h = None  # v0.9.11: a height to fit (pt), set by the slide fit / page glue; None = no height limit
+        self.at_floor = False  # v0.9.11: the height fit reached the 4.0pt floor and still overflows
+        self.draw_scale = 1.0  # v0.9.11: height fit, laid out at width / draw_scale and drawn scaled by draw_scale
+        self.nat_h = 0.0  # drawn height before any growth to target_height (pt)
+        self.fit_note = None
+        self.fill = False  # v0.9.11 fill=height (16:9): a tree spreads its slide fill over its gaps instead of centring
+        self._fit_cache, self.fit_why = {}, ""
         self.styles = diagram_styles_for(self.dp, presentation, self.label, tokens)
         if self.label != 1.0:
             ext = ext_styles_for(self.dp, presentation, self.label, tokens)
@@ -1112,7 +1123,113 @@ class DiagramFlowable(Flowable):
         self.height = 0
         self._layout = {}
 
+    def _set_fit(self, s):
+        """Text at label x fit (v0.9.11); LabelFloorError below LABEL_MIN_PT."""
+        if s == self.fit:
+            return
+        self.fit = s
+        eff = self.label * s
+        self.styles = diagram_styles_for(self.dp, self.presentation, eff, self.tokens)
+        if eff != 1.0:
+            ext = ext_styles_for(self.dp, self.presentation, eff, self.tokens)
+            smallest = min(st.fontSize for st in list(self.styles.values()) + list(ext.values()))
+            check_label_floor(smallest, eff, f"diagram({self.data.get('variant')})")
+
     def wrap(self, avail_width, avail_height):
+        """v0.9.11: laid out at the layout ladder (100%). A text that overflows its place (FitOverflow: a label over its
+        lines, labels that leave no room for the plot, a title wider than its circle) is laid out again at text x
+        available / needed and measured again (ratio_fit.RatioFit, at most FIT_PASSES re-layouts, no search); one the 4.0pt
+        floor cannot solve is an error. A figure taller than fit_h is then drawn smaller as a whole (see below)."""
+        key = (round(avail_width, 3), None if self.fit_h is None else round(self.fit_h, 3))
+        if key in self._fit_cache:
+            fit, f, self.at_floor, self.fit_note = self._fit_cache[key]
+            self._set_fit(fit)
+            return self._wrap_scaled(avail_width, avail_height, f)
+        fitter = RatioFit()
+        variant = self.data.get("variant")
+        out = None
+        while True:
+            ratio = meas = None
+            try:
+                self._set_fit(fitter.scale)
+                out = self._wrap_scaled(avail_width, avail_height, 1.0)
+            except FitOverflow as exc:
+                ratio, meas, why = exc.avail / exc.need, (str(exc).split(":")[0], exc.need, exc.avail), str(exc)
+            except LabelFloorError as exc:
+                if not fitter.floor(exc):
+                    raise
+                continue
+            if ratio is None:
+                break
+            text_fit = fitter.scale
+            if not fitter.overflow(ratio, meas):
+                raise ValueError(
+                    f"diagram({variant}): does not fit its {avail_width:.0f}pt width even at {text_fit:.0%} text ({why}); "
+                    f"it needs about {text_fit * ratio:.0%}, and no text may go below {LABEL_MIN_PT:.1f}pt"
+                    f"{' (reached)' if fitter.at_floor else ''}. Use a wider cell or shorter text")
+        notes = [fitter.note(f"diagram({variant})", "v0.9.11")]
+        # Height (v0.9.11): like a 16:9 SVG figure, a diagram taller than fit_h is laid out wider (width / f) and drawn
+        # scaled by f, f = available / needed. Its padding and gaps shrink with it, so its text stays larger than a smaller
+        # text re-layout gives (a tree is mostly fixed gaps), and it still spans the whole width. A wider layout is never
+        # taller, so the first ratio fits; up to FIT_PASSES - 1 more ratio steps take back the room a shorter wider layout
+        # left. No text below 4.0pt: past that floor the rest is left to the caller (slide shrink).
+        f, steps = 1.0, []
+        self.at_floor = False
+        if self.fit_h is not None and self.nat_h > self.fit_h + 0.5:
+            smallest = min(st.fontSize for st in self._text_styles())
+            f_min = min(1.0, LABEL_MIN_PT / smallest)
+            lo, hi = None, (1.0, self.nat_h)  # the largest scale that fits, the smallest that overflows: (scale, height)
+            for _ in range(FIT_PASSES):
+                if lo is None:
+                    nf = hi[0] * self.fit_h / hi[1] * 0.999  # ratio: available / needed
+                else:  # a wider layout came out shorter: the line through both points, where height = available
+                    nf = lo[0] + (hi[0] - lo[0]) * (self.fit_h - lo[1]) / (hi[1] - lo[1]) * 0.999
+                nf = min(1.0, max(nf, f_min))
+                if (lo and nf <= lo[0] + 1e-4) or nf >= hi[0] - 1e-4:
+                    break
+                steps.append(f"{f:.0%}->{nf:.0%}")
+                f = nf
+                self._wrap_scaled(avail_width, avail_height, f)
+                if self.nat_h <= self.fit_h + 0.5:
+                    lo = (f, self.nat_h)
+                else:
+                    hi = (f, self.nat_h)
+                    if f <= f_min + 1e-9:
+                        self.at_floor = True  # even the 4.0pt floor overflows: the caller decides
+                        break
+            if lo is not None:
+                f = lo[0]
+            elif f <= f_min + 1e-9:
+                self.at_floor = True  # no scale down to the 4.0pt floor fits (or the text is at the floor already)
+            out = self._wrap_scaled(avail_width, avail_height, f)
+            if f < 1.0:
+                notes.append(f"diagram({variant}): drawn at {f:.0%} to fit {self.fit_h:.0f}pt ({len(steps)} ratio step"
+                             f"{'s' if len(steps) != 1 else ''}: {', '.join(steps)}"
+                             f"{', at the 4.0pt floor' if f <= f_min + 1e-9 else ''}, v0.9.11)")
+        self.fit_note = "; ".join(n for n in notes if n) or None
+        self._fit_cache[key] = (fitter.scale, f, self.at_floor, self.fit_note)
+        return out
+
+    def _text_styles(self):
+        eff = self.label * self.fit
+        return list(self.styles.values()) + list(ext_styles_for(self.dp, self.presentation, eff, self.tokens).values())
+
+    def _wrap_scaled(self, avail_width, avail_height, f):
+        """Lay out at avail_width / f and report the size drawn at f (v0.9.11 height fit)."""
+        self.draw_scale = f
+        t = self.target_height
+        if t and f != 1.0:
+            self.target_height = t / f
+        try:
+            _, h = self._wrap_once(avail_width / f, avail_height / f)
+        finally:
+            self.target_height = t
+        self.nat_h = self._natural * f
+        self.height = h * f
+        self.width = avail_width
+        return avail_width, self.height
+
+    def _wrap_once(self, avail_width, avail_height):
         self.width = avail_width
         pad_x = 12.0 if not self.presentation else 20.0
         self._pad_x = pad_x
@@ -1136,7 +1253,7 @@ class DiagramFlowable(Flowable):
         elif variant == "cycle":
             body_h, detail = self._measure_cycle(inner_w)
         elif variant in EXTENDED_DIAGRAM_VARIANTS:
-            self.xs = ext_styles_for(self.dp, self.presentation, self.label, self.tokens)
+            self.xs = ext_styles_for(self.dp, self.presentation, self.label * self.fit, self.tokens)
             body_h, detail = getattr(self, f"_measure_{variant}")(inner_w)
         else:
             raise ValueError(f"Unsupported diagram variant: {variant}")
@@ -1150,6 +1267,7 @@ class DiagramFlowable(Flowable):
 
         box_h = pad_top + eyebrow_h + eyebrow_gap + body_h + pad_bot
         natural_total = box_h + (cap_gap + cap_h if cap_p else 0.0)
+        self._natural = natural_total
 
         body_shift = 0.0
         if self.target_height and self.target_height > natural_total:
@@ -1177,6 +1295,7 @@ class DiagramFlowable(Flowable):
 
         self.height = box_h + (cap_gap + cap_h if cap_p else 0.0)
         self._layout = {
+            "width": avail_width,
             "pad_x": pad_x,
             "pad_top": pad_top,
             "pad_bot": pad_bot,
@@ -1824,6 +1943,8 @@ class DiagramFlowable(Flowable):
         if variant == "quadrant":
             detail["cell_h"] += extra / 2.0
             return detail, extra
+        if variant == "tree" and self.fill:
+            return self._grow_tree(detail, extra)
         if variant == "venn":
             r_new = min(detail["r_max"], detail["r"] + extra / detail["hf"])
             new_h, new_detail = self._measure_venn(inner_w, r=r_new)
@@ -1977,7 +2098,8 @@ class DiagramFlowable(Flowable):
             p = _para(r["label"], xs["title_sm"] if r.get("accent") else xs["cell"])
             h = _wrap_h(p, label_w)
             if h > p.style.leading * 2 + 0.1:
-                raise ValueError(f"diagram({variant}).items[{idx}].label: '{r['label']}' needs more than 2 lines; shorten it")
+                raise FitOverflow(f"diagram({variant}).items[{idx}].label: '{r['label']}' needs more than 2 lines; shorten it",
+                                  pdfmetrics.stringWidth(r["label"], p.style.fontName, p.style.fontSize), label_w * 2)
             lab_h = max(lab_h, h)
             vals = r["values"]
             if variant == "dot":
@@ -2007,7 +2129,8 @@ class DiagramFlowable(Flowable):
         plot_x = label_w + gap + left_m
         plot_w = inner_w - plot_x - right_m - 2.0 * S
         if plot_w < inner_w * 0.35:
-            raise ValueError(f"diagram({variant}): labels leave too little room for the bars; shorten labels or values")
+            raise FitOverflow(f"diagram({variant}): labels leave too little room for the bars; shorten labels or values",
+                              label_w + left_m + right_m, inner_w * 0.65 - gap - 2.0 * S)
 
         # legend: series swatches (+ net total marker)
         legend = []
@@ -2233,7 +2356,8 @@ class DiagramFlowable(Flowable):
         plot_x = y_lab_w
         plot_w = inner_w - plot_x - end_w
         if plot_w < inner_w * 0.5:
-            raise ValueError("diagram(line): end labels leave too little room for the plot; shorten series names")
+            raise FitOverflow("diagram(line): end labels leave too little room for the plot; shorten series names",
+                              y_lab_w + end_w, inner_w * 0.5)
         n = len(rows)
         step = plot_w / (n - 1)
         x_lab_w = max(pdfmetrics.stringWidth(r["label"], "DS-Semibold", tick_size) for r in rows) + 6.0 * S
@@ -2403,7 +2527,8 @@ class DiagramFlowable(Flowable):
         y_lo = _para(d["y_axis"]["low"], xs["axis"])
         for name, p in (("high", y_hi), ("low", y_lo)):
             if _wrap_h(p, ylab_w) > cell_h * 0.9:
-                raise ValueError(f"diagram(quadrant).y_axis.{name}: label overflows the axis gutter; shorten it")
+                raise FitOverflow(f"diagram(quadrant).y_axis.{name}: label overflows the axis gutter; shorten it",
+                                  _wrap_h(p, ylab_w), cell_h * 0.9)
         half = grid_w / 2.0 - 4.0
         x_lo = _para(d["x_axis"]["low"], xs["axis"])
         x_hi = _para(d["x_axis"]["high"], xs["axis_r"])
@@ -2542,7 +2667,7 @@ class DiagramFlowable(Flowable):
         rc = card(root, root_w, False)
         l1 = root["children"]
         lim = DIAGRAM_LIMITS["presentation" if self.presentation else "document"]
-        n_max = tree_l1_limit(inner_w, xs["title"].fontSize / self.label, gap, pad, lim["tree_l1_max"], lim["tree_l1_cap"])
+        n_max = tree_l1_limit(inner_w, xs["title"].fontSize / (self.label * self.fit), gap, pad, lim["tree_l1_max"], lim["tree_l1_cap"])
         if len(l1) > n_max:
             per = -(-len(l1) // 2)
             if not self.data.get("wrap") or per > n_max:
@@ -2568,6 +2693,37 @@ class DiagramFlowable(Flowable):
             "pad": pad, "gap": gap, "v_gap": v_gap, "indent": indent, "c_gap": c_gap, "c_top": c_top,
             "root_w": root_w, "root": rc, "w1": w1, "l1": l1c, "l1_h": l1_h, "w2": w2, "cols": cols,
         }
+
+    @staticmethod
+    def _tree_body_h(d):
+        """Height of a measured tree from its parts (both layouts), so a fill can be measured, not predicted."""
+        def col_h(cols):
+            return max([sum(k["h"] for k in kids) + d["c_gap"] * max(0, len(kids) - 1) for kids in cols] + [0.0])
+        if "rows" in d:
+            return d["root"]["h"] + sum(d["v_gap"] + r["l1_h"] + (d["c_top"] + col_h(r["cols"]) if col_h(r["cols"]) else 0.0)
+                                        for r in d["rows"])
+        ch = col_h(d["cols"])
+        return d["root"]["h"] + d["v_gap"] + d["l1_h"] + (d["c_top"] + ch if ch else 0.0)
+
+    def _grow_tree(self, detail, extra):
+        """v0.9.11 fill=height: the free height goes to the gaps (root to level 2, level 2 to its children, between
+        children), one amount per gap on the tallest path; cards keep their size, so nothing is stretched."""
+        h0 = self._tree_body_h(detail)
+        rows = detail["rows"] if "rows" in detail else [{"cols": detail["cols"]}]
+        units = 0
+        for r in rows:
+            kmax = max([len(k) for k in r["cols"]] + [0])
+            units += 1 + (1 + max(0, kmax - 1) if kmax else 0)
+        per = extra / max(units, 1)
+        for key in ("v_gap", "c_top", "c_gap"):
+            detail[key] += per
+        used = self._tree_body_h(detail) - h0
+        if used > extra + 0.01:  # a shorter column took the c_gap growth too: scale back to the free height
+            k = extra / used
+            for key in ("v_gap", "c_top", "c_gap"):
+                detail[key] -= per * (1 - k)
+            used = self._tree_body_h(detail) - h0
+        return detail, used
 
     def _measure_tree_wrapped(self, inner_w, rc, root_w, card, per, g):
         """wrap=on (v0.9.8): second-level nodes over the row limit go in two rows of up to `per` cards, each row centred under
@@ -2720,16 +2876,15 @@ class DiagramFlowable(Flowable):
         for i, lv in enumerate(levels):
             tw = min(wf(i / n), wf((i + 1) / n)) - 2 * pad_x
             if tw < 24.0 * S:
-                raise ValueError(f"diagram({variant}).levels[{i}]: band too narrow for its text; use a wider cell (the top band is 30% of the shape at any level count)")
+                raise ValueError(f"diagram({variant}).levels[{i}]: band too narrow for its text in its {inner_w:.0f}pt drawing width; use a wider cell (the top band is 30% of the shape at any level count)")
             acc = lv.get("accent", False)
             parts = [_para(lv["title"], xs["c_title_acc"] if acc else xs["c_title"])]
             if lv.get("value"):
                 parts.append(_para(lv["value"], xs["c_value"]))
             m, h = _wrap_stack(parts, tw, 1.5)
             if h > max_text:
-                raise ValueError(
-                    f"diagram({variant}).levels[{i}]: title/value wraps past 2 lines inside its band; shorten it"
-                )
+                raise FitOverflow(
+                    f"diagram({variant}).levels[{i}]: title/value wraps past 2 lines inside its band; shorten it", h, max_text)
             ap, ah = None, 0.0
             if lv.get("body"):
                 ap = _para(lv["body"], xs["body"])
@@ -2807,7 +2962,7 @@ class DiagramFlowable(Flowable):
             p = _para(st["title"], xs["c_title_acc"] if st.get("accent") else xs["c_title"])
             h = _wrap_h(p, tw)
             if h > r * 0.55:
-                raise ValueError(f"diagram(venn).sets[{i}].title: text overflows its circle; shorten it")
+                raise FitOverflow(f"diagram(venn).sets[{i}].title: text overflows its circle; shorten it", h, r * 0.55)
             titles.append((p, h))
         center = None
         if self.data.get("center_label"):
@@ -2815,7 +2970,8 @@ class DiagramFlowable(Flowable):
             cp = _para(self.data["center_label"], xs["c_center"])
             chh = _wrap_h(cp, cw)
             if chh > r * (0.5 if n == 2 else 0.4):
-                raise ValueError("diagram(venn).center_label: text overflows the overlap area; shorten it")
+                raise FitOverflow("diagram(venn).center_label: text overflows the overlap area; shorten it",
+                                  chh, r * (0.5 if n == 2 else 0.4))
             center = (cp, chh, cw)
         legend, legend_h, legend_gap = [], 0.0, 12.0 * S
         side_gap = 20.0 * S
@@ -2902,6 +3058,11 @@ class DiagramFlowable(Flowable):
         c = self.canv
         lo = self._layout
         c.saveState()
+        if self.fit_note:  # v0.9.11: reported once, as drawn
+            import sys
+            print(self.fit_note + self.fit_why, file=sys.stderr)
+        if self.draw_scale != 1.0:  # v0.9.11 height fit: laid out wider, drawn at draw_scale
+            c.scale(self.draw_scale, self.draw_scale)
 
         box_y = lo["cap_h"] + lo["cap_gap"] if lo["cap_p"] else 0.0
         dp = self.dp
@@ -2915,7 +3076,7 @@ class DiagramFlowable(Flowable):
             "white": self.white,
         })
         if not self.bare:
-            _draw_box(c, 0, box_y, self.width, lo["box_h"], _blend(dp["paper"], self.white, 0.35),
+            _draw_box(c, 0, box_y, lo["width"], lo["box_h"], _blend(dp["paper"], self.white, 0.35),
                       _blend(dp["rule"], self.white, 0.45), 0.6, radius=8.0 if self.presentation else 6.0)
 
         eyebrow_y = box_y + lo["box_h"] - lo["pad_top"] - lo["eyebrow_h"]

@@ -96,6 +96,16 @@ def _opt_float(g, subj, pred, name, default, lo=0.0, hi=200.0):
     return default if g.value(subj, pred) is None else _one_float(g, subj, pred, name, lo, hi)
 
 
+def _opt_bool(g, subj, pred, name, default):
+    """Optional boolean property ("true"/"false" or xsd:boolean); default when absent."""
+    vals = list(g.objects(subj, pred))
+    if not vals:
+        return default
+    if len(vals) != 1 or str(vals[0]).lower() not in ("true", "false", "1", "0"):
+        raise ValueError(f"Layout '{name}' must be one boolean (true or false), got {[str(v) for v in vals]}")
+    return str(vals[0]).lower() in ("true", "1")
+
+
 def _check_hex(val, name):
     if not re.fullmatch(r"#[0-9A-Fa-f]{6}", val):
         raise ValueError(f"Theme '{name}' must be #RRGGBB hex, got '{val}'")
@@ -206,6 +216,7 @@ def load_layout(layout_spec):
         },
         "spacing": spacing,
         "growth": growth,
+        "fill_height": _opt_bool(g, lo, RD.diagramFillHeight, "diagramFillHeight", False),
         "grid": grid,
         "typography": typography,
     }
@@ -276,6 +287,7 @@ def load_design_system(layout_spec="document", theme_spec="editorial"):
         "typography": layout["typography"],
         "spacing": layout["spacing"],
         "growth": layout["growth"],
+        "fill_height": layout.get("fill_height", False),  # v0.9.11 fill=height default (rd:diagramFillHeight)
         "grid": layout["grid"],
         "border_width": 0.5,
         "footer": theme["footer"],

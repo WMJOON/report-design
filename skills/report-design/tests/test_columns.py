@@ -313,9 +313,10 @@ def svg_height(body, width=560.0, presentation=True, orientation="portrait"):
     return float(re.search(r'<svg[^>]* height="([\d.]+)', svg).group(1))
 
 
-check("matrix on a slide: rows that took 303-337pt are accepted now (9 wrapped rows)", 330 < svg_height(matrix_tall(9)) <= 340, str(svg_height(matrix_tall(9))))
+# v0.9.11: value chips are the sub step (layout small), a wrapped row is 10pt instead of 9.1pt: the boundary is 8 / 9 rows
+check("matrix on a slide: rows that took 303-337pt are accepted now (8 wrapped rows)", 330 < svg_height(matrix_tall(8)) <= 340, str(svg_height(matrix_tall(8))))
 try:
-    svg_height(matrix_tall(10))
+    svg_height(matrix_tall(9))
     check("matrix on a slide: above 340pt is still rejected with the existing message", False, "no error")
 except sd.SvgDiagramError as exc:
     check("matrix on a slide: above 340pt is still rejected with the existing message", "pt tall" in str(exc) and "340pt" in str(exc) and "fewer rows" in str(exc), str(exc))

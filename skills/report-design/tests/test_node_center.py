@@ -6,6 +6,7 @@ Run: `.venv/bin/python tests/test_node_center.py`. For A4, A4 landscape and 16:9
   each subtitle-less name is within 1px of its box centre
 - boxes of the same height put their names on one baseline
 - nodes with a subtitle keep the old placement (baseline 7pt + title size below the box top)
+- v0.9.11: in a row that has a subtitled node, every name takes that baseline; centring is for subtitle-less rows
 """
 import re
 import subprocess
@@ -129,7 +130,10 @@ for lay, pres, width in CASES:
     img, k = raster(svg)
     tx = float(re.search(r'<text x="([\d.]+)" y="[\d.]+"[^>]*>이력<', svg).group(1))
     c = ink_centre(img, k, r, tx)
-    check(f"{lay}: subtitle-less node next to a subtitled one is centred too", c is not None and abs(c - (r[1] + r[3] / 2) * k) <= 1.0,
-          c)
+    check(f"{lay}: subtitle-less node in a row without subtitles is centred (v0.9.11: row rule)",
+          c is not None and abs(c - (r[1] + r[3] / 2) * k) <= 1.0, c)
+    r, y = found["고객"]  # same row as 상담 서버 (which has a subtitle): v0.9.11 puts it on that baseline, not the centre
+    check(f"{lay}: subtitle-less node in a row with a subtitle shares its baseline (v0.9.11)",
+          abs((y - r[1]) - (7.0 + size)) < 0.011, y - r[1])
 
 sys.exit(1 if fails else 0)

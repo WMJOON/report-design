@@ -52,7 +52,8 @@ from reportlab.platypus import (
     TableStyle,
 )
 from ttl_loader import load_concepts, load_design_system
-from svg_diagrams import SvgOverflow, PROCESS_MIN_LANE_PAD, SVG_DIAGRAM_VARIANTS, build_svg_diagram
+from ratio_fit import FIT_PASSES, RatioFit
+from svg_diagrams import SvgOverflow, SvgWordOverflow, PROCESS_MIN_LANE_PAD, SVG_DIAGRAM_VARIANTS, build_svg_diagram
 
 
 WIDESCREEN = (13.333 * 72, 7.5 * 72)
@@ -543,6 +544,28 @@ SCALE_GROUP_VARIANTS = ("architecture", "schema")
 SCALE_DECK_KEY = "scale=fixed"
 
 
+FILL_VARIANTS = ("architecture", "schema", "process", "matrix", "tree")  # v0.9.11 fill=height
+
+
+def _split_fill_option(rest, variant):
+    """Take fill=height|off (v0.9.11) out of the fence options; returns (other options, True / False / None = layout default)."""
+    fill, keep = None, []
+    for tok in rest.split():
+        m = re.match(r"^fill=(.*)$", tok, re.I)
+        if not m:
+            keep.append(tok)
+            continue
+        val = m.group(1).lower()
+        if val not in ("height", "off"):
+            raise ValueError(f"diagram {variant}: '{tok}' is not supported; use fill=height (fill the slide body / cell height "
+                             f"with the text size kept) or fill=off")
+        if variant not in FILL_VARIANTS:
+            raise ValueError(f"diagram {variant}: {tok} applies to {', '.join(FILL_VARIANTS)} (other native diagrams already "
+                             f"grow their cards to the slide height)")
+        fill = val == "height"
+    return " " + " ".join(keep), fill
+
+
 def _split_scale_option(rest, variant):
     """Take group=<key> / scale=fixed (v0.9.8) out of the fence options; returns (other options, group key or None)."""
     key, keep = None, []
@@ -832,12 +855,13 @@ def parse_markdown(md_text, mode):
                 i += 1
             content = "\n".join(fence_lines)
             dm = re.match(rf"^diagram\s+({'|'.join(sorted(DIAGRAM_VARIANTS | SVG_DIAGRAM_VARIANTS))})\b", info, re.I)
-            cm = re.match(r"^columns\s+([23])\b(.*)$", info, re.I)
+            cm = re.match(r"^columns\s+(\d+)\b(.*)$", info, re.I)
             gm = re.match(r"^grid\s+2x2\b", info, re.I)
             wrap = False
             if dm:  # v0.9.8 wrap=on|off: a tree whose second-level nodes overflow the row goes to two rows
                 opts, wrap = _split_wrap_option(info[dm.end():], dm.group(1).lower())
                 opts, scale_group = _split_scale_option(opts, dm.group(1).lower())
+                opts, fill = _split_fill_option(opts, dm.group(1).lower())
             shadow, label = _parse_diagram_options(opts, dm.group(1).lower()) if dm else (False, 1.0)
             if dm and dm.group(1).lower() in SVG_DIAGRAM_VARIANTS:
                 sblk = {"kind": "svgdiagram", "variant": dm.group(1).lower(), "content": content}
@@ -845,6 +869,8 @@ def parse_markdown(md_text, mode):
                     sblk["label_scale"] = label
                 if scale_group:
                     sblk["scale_group"] = scale_group
+                if fill is not None:
+                    sblk["fill"] = fill
                 blocks.append(sblk)
             elif dm:
                 ddata = parse_diagram_block(dm.group(1).lower(), content, mode, label, wrap)
@@ -852,10 +878,18 @@ def parse_markdown(md_text, mode):
                     ddata["shadow"] = True
                 if label != 1.0:
                     ddata["label_scale"] = label
+                if fill is not None:
+                    ddata["fill"] = fill
                 blocks.append({"kind": "diagram", "data": ddata})
             elif cm:
+                ncols = int(cm.group(1))
+                if not COLUMNS_MIN <= ncols <= COLUMNS_MAX:  # v0.9.11: 2-4 (was 2-3; any other count was printed as code)
+                    raise ValueError(f"columns {ncols}: use {COLUMNS_MIN}-{COLUMNS_MAX} cells")
                 cols = [c.strip() for c in re.split(r"^\s*\|\|\|\s*$", content, flags=re.M) if c.strip()]
-                ratio, bare, frame_none = _parse_column_options(cm.group(2), int(cm.group(1)))
+                if len(cols) != ncols:  # v0.9.11: extra cells were dropped silently, missing ones left the row short
+                    raise ValueError(f"columns {ncols}: found {len(cols)} cells separated by '|||'; write {ncols} cells or "
+                                     f"use columns {min(max(len(cols), COLUMNS_MIN), COLUMNS_MAX)}")
+                ratio, bare, frame_none = _parse_column_options(cm.group(2), ncols)
                 blocks.append({"kind": "columns", "ncols": int(cm.group(1)), "ratio": ratio, "bare": bare,
                                "frame_none": frame_none, "cells": cols})
             elif gm:
@@ -1273,7 +1307,7 @@ def _parse_column_ratio(token, ncols):
         kind = "ratio"
     if len(nums) != ncols:
         raise ValueError(f"columns {ncols} {token}: needs {ncols} numbers (found {len(nums)}), example: "
-                         + (("4/6" if kind == "spans" else "2:3") if ncols == 2 else ("3/4/3" if kind == "spans" else "3:4:3")))
+                         + COLUMN_EXAMPLES[ncols][kind != "spans"])
     return kind, nums
 
 
@@ -1398,6 +1432,8 @@ def _keep_with_next(flowable):
     return flowable
 
 
+COLUMNS_MIN, COLUMNS_MAX = 2, 4  # `columns N` cells (v0.9.11: 4 added, same layout rules as 2 and 3)
+COLUMN_EXAMPLES = {2: ("4/6", "2:3"), 3: ("3/4/3", "3:4:3"), 4: ("2/2/3/3", "1:1:1:2")}  # (grid spans, ratio) shown in errors
 GLUE_FILL_LIMIT = 0.88  # a heading+paragraph+figure group taller than this share of a page is not glued
 GLUE_TABLES = False  # tables split across pages by nature, so they are never glued to the heading and paragraph above
 
@@ -1420,11 +1456,28 @@ def _shrink_to_glue(group, extra, width, page_h, target=None):
     heading + description + figure group that used to fit a page no longer does and the figure would leave its heading
     behind. Scale the figure down by the ratio that fits (centred, v0.9.10), but no text below 4.0pt (_rd_min_scale);
     otherwise the group is not glued (the figure starts the next page, as before v0.9.9)."""
+    target = page_h * GLUE_FILL_LIMIT if target is None else target
+    natives = [f for f in extra if isinstance(f, DiagramFlowable)]
+    if len(natives) == 1:
+        # v0.9.11: a native diagram is drawn at the ratio that fits (laid out wider, DiagramFlowable.wrap), its smallest
+        # text not below 4.0pt; when even that does not fit, it is not glued
+        d = natives[0]
+        d.wrap(width, page_h)
+        keep = d.fit_h
+        over = _flow_height(group + extra, width, page_h) - target
+        if over <= 0:
+            return False
+        d.fit_h = d.nat_h - over - 0.5
+        if _flow_height(group + extra, width, page_h) > target:
+            d.fit_h = keep
+            d.wrap(width, page_h)
+            return False
+        d.fit_why = " to stay with its heading"
+        return True
     svgs = [f for f in extra if isinstance(f, SvgFlowable) and getattr(f, "_rd_min_scale", 1.0) < 1.0]
     if len(svgs) != 1:
         return False
     svg = svgs[0]
-    target = page_h * GLUE_FILL_LIMIT if target is None else target
     over = _flow_height(group + extra, width, page_h) - target
     s = (svg.height - over - 0.5) / svg.height
     if s >= 1.0:
@@ -1796,6 +1849,24 @@ def _theme_svg_fonts(node):
         _theme_svg_fonts(child)
 
 
+def _svg_text_drawing(text):
+    """SVG text -> svglib drawing with arrowheads and weights (via a temp file, as _load_svg_drawing reads a path)."""
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as tf:
+        tf.write(text)
+        path = Path(tf.name)
+    try:
+        return _load_svg_drawing(path)
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def _fill_height(blk, tokens):
+    """v0.9.11: fill=height for this diagram: its fence option, else the layout default (rd:diagramFillHeight)."""
+    opt = blk.get("fill") if "fill" in blk else (blk.get("data") or {}).get("fill")
+    return bool(tokens.get("fill_height", False)) if opt is None else opt
+
+
 class SvgFlowable(Flowable):
     """Draws a parsed SVG drawing as vector content, uniformly scaled to the given width and height."""
 
@@ -1849,7 +1920,8 @@ def _list_paragraphs(blk, body, link_color):
 
 # v0.9.10: an SVG diagram that overflows at the layout text size is drawn at the scale that fits, computed as a ratio
 # (available / needed) from the measure that broke, then measured again; at most this many re-layouts (no search).
-SVG_FIT_PASSES = 3
+# v0.9.11: the same ratio fit (ratio_fit.RatioFit) serves native diagrams.
+SVG_FIT_PASSES = FIT_PASSES
 PROCESS_MIN_FIT = 0.85  # v0.9.7: a slide process may be scaled down to 85% after its lane padding is used up; below that it is an error
 
 
@@ -2149,13 +2221,26 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             story.append(Spacer(1, gap))
             continue
 
+        if kind in ("diagram", "svgdiagram") and not presentation and (blk.get("fill") or (blk.get("data") or {}).get("fill")):
+            # v0.9.11: fill=height is a 16:9 option (a slide body / cell has a fixed height; an A4 page flows). Ignored with a
+            # warning, not an error, so a deck written for 16:9 still renders on A4.
+            v = blk.get("variant") or blk["data"].get("variant")
+            print(f"diagram({v}): fill=height applies to 16:9 slides only; ignored on this layout (v0.9.11)", file=sys.stderr)
+
         if kind == "diagram":
             ddata = blk["data"]
             items = []
             if ddata.get("title"):
                 sub_key = "subhead" if presentation else "h3"
                 items.append(Paragraph(inline_md(ddata["title"]), style[sub_key]))
-            items.append(DiagramFlowable(ddata, tokens, presentation=presentation, bare=frame_none))
+            dfl = DiagramFlowable(ddata, tokens, presentation=presentation, bare=frame_none)
+            dfl.fill = presentation and _fill_height(blk, tokens)  # v0.9.11: a tree spreads the slide fill over its gaps
+            if not presentation:
+                # v0.9.11: on A4 a diagram taller than the page (it used to stop with a LayoutError) is drawn at the ratio
+                # that fits the page under its title; a slide is fitted by _fit_slides instead
+                title_h = sum(p.wrap(content_width, frame_height)[1] + p.getSpaceAfter() for p in items)
+                dfl.fit_h = frame_height - title_h - 6.0
+            items.append(dfl)
             fig = KeepTogether(items)
             fig._rd_fig = True
             story.append(fig)
@@ -2171,32 +2256,29 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             sgroup = blk.get("scale_group")  # v0.9.8 group=<key> / scale=fixed: one scale for the whole group (issue #3)
             sgroups = tokens.get("_scale_groups")
 
-            text_fit = 1.0  # v0.9.10: text scale that makes an overflowing figure fit (1.0 = layout size)
+            fitter = RatioFit(SVG_FIT_PASSES)  # v0.9.10: text scale that makes an overflowing figure fit (1.0 = layout size)
+            word_break = {"on": False, "exc": None}  # v0.9.11: identifiers break after : _ - . / only when the fit fails at the floor
 
             def _load(width_pt):
-                text, cap = build_svg_diagram(blk["variant"], blk["content"], width_pt, pal, presentation=presentation,
-                                              orientation=orient, bare=frame_none,
-                                              fit_h=(max_h - 34.0) if fig_max_h else None,
-                                              label_scale=blk.get("label_scale", 1.0), text_factor=diagram_text_factor(tokens),
-                                              ladder=slide_ladder(tokens), fit_scale=text_fit,
-                                              stretch_h=stretch_h * width_pt / content_width if stretch_h else None,
-                                              proc_fit=(proc_fit[0] * width_pt / content_width, proc_fit[1]) if proc_fit else None)
-                with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as tf:
-                    tf.write(text)
-                    path = Path(tf.name)
-                last_svg["text"], last_svg["width"] = text, width_pt
-                try:
-                    return _load_svg_drawing(path), cap
-                finally:
-                    path.unlink(missing_ok=True)
+                kw = dict(variant=blk["variant"], body=blk["content"], width=width_pt, palette=pal, presentation=presentation,
+                          orientation=orient, bare=frame_none, fit_h=(max_h - 34.0) if fig_max_h else None,
+                          label_scale=blk.get("label_scale", 1.0), text_factor=diagram_text_factor(tokens),
+                          ladder=slide_ladder(tokens), fit_scale=fitter.scale,
+                          stretch_h=stretch_h * width_pt / content_width if stretch_h else None,
+                          proc_fit=(proc_fit[0] * width_pt / content_width, proc_fit[1]) if proc_fit else None)
+                if word_break["on"]:
+                    kw["word_break"] = True
+                text, cap = _call_svg_builder(kw)
+                last_svg["text"], last_svg["width"], last_svg["kw"] = text, width_pt, kw
+                return _svg_text_drawing(text), cap
 
             # v0.9.10: text comes from the layout ladder (title = body). When the figure overflows at that size (a height limit,
             # a description over its line count, a text wider than its box, a slide process below 85%), the measure that broke
             # gives the ratio available / needed; the figure is laid out again at text x that ratio and measured again. Wrapping
             # makes size non-linear in the text scale, so up to SVG_FIT_PASSES ratio steps; no search. The floor is 4.0pt text.
-            fit_passes, at_floor, fit_prev, fit_log = 0, False, None, []
             while True:
                 ratio, why, meas = None, "", None
+                word_break["exc"] = None
                 try:
                     max_h = (frame_height * 0.78) if presentation else (frame_height * 0.9)
                     if fig_max_h:
@@ -2255,37 +2337,37 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                         why = f"the figure is {1 / fit:.2f}x the available height"
                 except SvgOverflow as exc:
                     ratio, why, meas = exc.avail / exc.need, str(exc), (str(exc).split(":")[0], exc.need, exc.avail)
+                    word_break["exc"] = exc
                 except LabelFloorError as exc:
-                    if text_fit >= 1.0 or at_floor:
+                    if not fitter.floor(exc):
                         raise  # the user's label=NN% alone is below the floor, or the floor scale was already tried
-                    text_fit, at_floor = text_fit * LABEL_MIN_PT / exc.min_pt * 1.0005, True  # try the floor scale once
-                    fit_passes += 1
                     continue
                 if ratio is None:
                     break
-                if at_floor or fit_passes >= SVG_FIT_PASSES:
-                    need = text_fit * ratio
+                text_fit = fitter.scale
+                if not fitter.overflow(ratio, meas):
+                    if isinstance(word_break["exc"], SvgWordOverflow) and not word_break["on"]:
+                        # v0.9.11: an identifier does not fit even at the 4.0pt floor (a character cut before v0.9.11):
+                        # lay the figure out again from the layout size, now breaking it after : _ - . /
+                        print(f"diagram({blk['variant']}): {word_break['exc']}; it does not fit at {LABEL_MIN_PT:.1f}pt "
+                              f"either, so it breaks after : _ - . / (v0.9.11)", file=sys.stderr)
+                        word_break["on"] = True
+                        fitter = RatioFit(SVG_FIT_PASSES)
+                        continue
                     raise ValueError(
                         f"diagram({blk['variant']}): does not fit its {content_width:.0f}pt x {max_h:.0f}pt space even at "
-                        f"{text_fit:.0%} text ({why}); it needs about {need:.0%}, and no text may go below {LABEL_MIN_PT:.1f}pt"
-                        f"{' (reached)' if at_floor else ''}. Use a wider cell, fewer rows / lanes / steps or shorter text")
-                fit_passes += 1
-                new_fit = text_fit * min(ratio, 0.98)  # a ratio >= 1 (break waste) must still make progress
-                if meas and fit_prev and fit_prev[1] == meas[0] and abs(fit_prev[0] - text_fit) > 1e-6 \
-                        and fit_prev[2] - meas[1] > 1e-6:
-                    # the same measure overflowed again: part of it does not scale with the text (padding, legend, a
-                    # wrapped line). The two measurements give need = a + b x scale; take the scale where need = avail.
-                    slope = (fit_prev[2] - meas[1]) / (fit_prev[0] - text_fit)
-                    new_fit = min(new_fit, text_fit + (meas[2] - meas[1]) / slope)
-                fit_log.append(f"{text_fit:.0%}->{new_fit:.0%}")
-                fit_prev = (text_fit, meas[0], meas[1]) if meas else None
-                text_fit = max(new_fit, 0.05) * 0.998
-            if text_fit < 1.0:
-                print(f"diagram({blk['variant']}): text fitted to {text_fit:.0%} of the layout size "
-                      f"({fit_passes} ratio step{'s' if fit_passes != 1 else ''}: {', '.join(fit_log)}, v0.9.10)", file=sys.stderr)
+                        f"{text_fit:.0%} text ({why}); it needs about {text_fit * ratio:.0%}, and no text may go below "
+                        f"{LABEL_MIN_PT:.1f}pt{' (reached)' if fitter.at_floor else ''}. Use a wider cell, fewer rows / lanes / "
+                        f"steps or shorter text")
+            note = fitter.note(f"diagram({blk['variant']})", "v0.9.10")
+            if note:
+                print(note, file=sys.stderr)
             svg_fl = SvgFlowable(drawing, drawing.width * scale, drawing.height * scale)
             svg_fl._rd_center = bare_diagrams  # a cell without a card: centre the figure when it is narrower than the cell
             svg_fl._rd_scale_group = sgroup
+            if presentation and _fill_height(blk, tokens):
+                svg_fl._rd_fill = dict(last_svg["kw"], fill_h=None)  # v0.9.11 fill=height: re-drawn taller by _fill_slides
+            svg_fl._rd_svg_text = last_svg.get("text", "")
             if not presentation and not sgroup:
                 # v0.9.10: a page-glue fit may scale it down until its smallest text reaches 4.0pt (see _shrink_to_glue)
                 sizes_used = [float(v) for v in re.findall(r'font-size="([\d.]+)"', last_svg.get("text", ""))]
@@ -2303,7 +2385,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             continue
 
         if kind == "columns":
-            ncols = max(2, min(3, blk["ncols"]))
+            ncols = max(COLUMNS_MIN, min(COLUMNS_MAX, blk["ncols"]))
             cells = blk["cells"][:ncols]
             eff_gap = max(col_gap, 30.0) if presentation else max(col_gap, 16.0)
             usable = content_width - eff_gap * (len(cells) - 1)
@@ -2333,13 +2415,20 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 else:
                     stacks.append(_build_cell(cell_md, cw_i, boxed=not has_diag, pad=pad, top_rule=c["primary"] if not has_diag else None,
                                               bare=False, fig_h=fig_h if has_fig else None, frame_none=frame_none and has_fig))
-            # Equalize card heights across columns
-            max_h = max(st.wrap(cw_i, frame_height)[1] for st, cw_i in zip(stacks, cws))
-            for st in stacks:
-                st.min_height = max_h
-                for child in st.children:
-                    if isinstance(child, DiagramFlowable):
-                        child.target_height = max_h
+            # Equalize card heights across columns (v0.9.11: again after a native diagram is fitted, see _fit_slides)
+            def _equalize(stacks=stacks, cws=cws):
+                for st in stacks:
+                    st.min_height = None
+                    for child in st.children:
+                        if isinstance(child, DiagramFlowable):
+                            child.target_height = None
+                max_h = max(st.wrap(cw_i, frame_height)[1] for st, cw_i in zip(stacks, cws))
+                for st in stacks:
+                    st.min_height = max_h
+                    for child in st.children:
+                        if isinstance(child, DiagramFlowable):
+                            child.target_height = max_h
+            _equalize()
             row_cells = []
             row_widths = []
             for s_idx, st in enumerate(stacks):
@@ -2350,6 +2439,7 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 row_widths.append(cws[s_idx])
             grid = Table([row_cells], colWidths=row_widths, hAlign="LEFT")
             grid._rd_stacks = [stacks]
+            grid._rd_equalize = _equalize
             grid.setStyle(TableStyle([
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 0),
@@ -2369,16 +2459,21 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             stacks = [_build_cell(cell_md, cw, boxed=True, pad=pad, top_rule=c["primary"]) for cell_md in cells]
             while len(stacks) < 4:
                 stacks.append(FlowableStack([], tokens, boxed=False))
-            max_h = max(st.wrap(cw, frame_height)[1] for st in stacks)
-            for st in stacks:
-                if st.boxed:
-                    st.min_height = max_h
+            def _equalize2(stacks=stacks, cw=cw):
+                for st in stacks:
+                    st.min_height = None
+                max_h = max(st.wrap(cw, frame_height)[1] for st in stacks)
+                for st in stacks:
+                    if st.boxed:
+                        st.min_height = max_h
+            _equalize2()
             rows = [
                 [stacks[0], "", stacks[1]],
                 [stacks[2], "", stacks[3]],
             ]
             grid = Table(rows, colWidths=[cw, eff_gap, cw], hAlign="LEFT")
             grid._rd_stacks = [[stacks[0], stacks[1]], [stacks[2], stacks[3]]]
+            grid._rd_equalize = _equalize2
             grid.setStyle(TableStyle([
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 0),
@@ -2445,6 +2540,85 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             continue
 
     return story
+
+
+def _call_svg_builder(kw):
+    """build_svg_diagram with variant, body, width and palette positional (as wrappers of it expect)."""
+    rest = {k: v for k, v in kw.items() if k not in ("variant", "body", "width", "palette")}
+    return build_svg_diagram(kw["variant"], kw["body"], kw["width"], kw["palette"], **rest)
+
+
+def _refill_svg(fl, target_h):
+    """v0.9.11 fill=height: draw an SVG figure again `target_h` tall at the same scale (text pt unchanged)."""
+    kw = fl._rd_fill
+    if target_h <= fl.height + 0.5:
+        return
+    units = target_h * kw["width"] / fl.width  # SVG units per drawn pt: the figure keeps its laid-out width and scale
+    text, _ = _call_svg_builder(dict(kw, fill_h=units))
+    d = _svg_text_drawing(text)
+    s = fl.width / fl.drawing.width
+    fl.drawing, fl.height, fl._rd_svg_text = d, d.height * s, text
+
+
+def _fill_slides(story, content_width, frame_height):
+    """v0.9.11 fill=height (16:9): the height a slide body leaves free (the same measure as _fit_slides: frame - headline -
+    body) goes to its fill figures, so their frames reach the bottom of the body or of their cell. A full-width figure
+    takes the free height (shared by height when there are several); a figure in a columns / 2x2 cell grows its row by
+    the free height and then fills its cell. Text keeps its size (and a group= member its group scale)."""
+    slides, cur = [], []
+    for f in story:
+        if isinstance(f, PageBreak):
+            slides.append(cur)
+            cur = []
+        else:
+            cur.append(f)
+    slides.append(cur)
+    for flows in slides:
+        if not flows or not isinstance(flows[0], SlideHeaderFlowable):
+            continue
+        header, body = flows[0], list(flows[1:])
+        while body and isinstance(body[-1], Spacer):
+            body.pop()
+        top, grids = [], []
+        for f in body:
+            for c in (f._content if isinstance(f, KeepTogether) else [f]):
+                if getattr(c, "_rd_fill", None):
+                    top.append(c)
+                rows = getattr(c, "_rd_stacks", None) or []
+                if any(getattr(ch, "_rd_fill", None) or getattr(ch, "fill", False)
+                       for row in rows for st in row for ch in st.children):
+                    grids.append(c)
+        if not top and not grids:
+            continue
+        _, hh = header.wrap(content_width, frame_height)
+        avail = frame_height - hh - header.getSpaceAfter() - 2.0
+        extra = avail - _body_need(body, content_width, frame_height) - 2.0
+        if extra > 0.5 and top:
+            tot = sum(c.height for c in top)
+            for c in top:
+                _refill_svg(c, c.height + extra * c.height / tot)
+            extra = 0.0
+        for g in grids:
+            widths = [w for w in g._colWidths]
+            for r, row in enumerate(g._rd_stacks):
+                fill_row = any(getattr(ch, "_rd_fill", None) or getattr(ch, "fill", False) for st in row for ch in st.children)
+                if not fill_row:
+                    continue
+                cw = [widths[2 * i] for i in range(len(row))]
+                row_h = max(st.wrap(w, frame_height)[1] for st, w in zip(row, cw)) + max(extra, 0.0)
+                extra = 0.0  # the free height goes to the first filled row
+                for st, w in zip(row, cw):
+                    if st.boxed or st.children:
+                        st.min_height = row_h
+                    for ch in st.children:
+                        if getattr(ch, "_rd_fill", None):
+                            keep = st.min_height
+                            st.min_height = None
+                            nat = st.wrap(w, frame_height)[1]
+                            st.min_height = keep
+                            _refill_svg(ch, ch.height + row_h - nat)
+                        elif isinstance(ch, DiagramFlowable):
+                            ch.target_height = row_h
 
 
 def _expand_slides_to_fill(story, content_width, frame_height, text_card_max_growth):
@@ -2543,6 +2717,64 @@ def _scale_group_keys(flowable):
     return keys
 
 
+def _body_need(body, content_width, frame_height):
+    need = 0.0
+    for f in body:
+        for c in (f._content if isinstance(f, KeepTogether) else [f]):
+            _, fh = c.wrap(content_width, frame_height)
+            need += c.getSpaceBefore() + fh + c.getSpaceAfter()
+    return need
+
+
+def _native_diagrams(body):
+    """(diagram, grid) for every native diagram of a slide body, also inside columns / 2x2 cells (grid = its Table)."""
+    out = []
+    for f in body:
+        for c in (f._content if isinstance(f, KeepTogether) else [f]):
+            if isinstance(c, DiagramFlowable):
+                out.append((c, None))
+            for row in getattr(c, "_rd_stacks", []):
+                for st in row:
+                    out.extend((ch, c) for ch in st.children if isinstance(ch, DiagramFlowable))
+    return out
+
+
+def _fit_native(n, body, need, avail, content_width, frame_height):
+    """v0.9.11: a slide body taller than its frame because of a native diagram fits the diagram, not the whole slide: each
+    diagram gets the height it may take (fit_h) and is drawn at available / needed (laid out wider, so it keeps the cell
+    width; DiagramFlowable.wrap). A diagram in a cell is re-equalized with its row. Re-measured up to FIT_PASSES times; whatever still overflows (the floor
+    reached, or another cell is the tallest) is left to the slide shrink. Returns the new body height."""
+    natives = _native_diagrams(body)
+    if not natives:
+        return need
+    for _ in range(FIT_PASSES):
+        over = need - avail
+        if over <= 0.5:
+            break
+        top = [d for d, g in natives if g is None]
+        top_h = sum(d.nat_h for d in top) or 1.0
+        for d, g in natives:
+            # a cell diagram must lose the whole overflow (the row is its tallest cell); full-width ones share it by height
+            d.fit_h = max(d.nat_h - (over if g is not None else over * d.nat_h / top_h), 1.0)
+        for g in {id(g): g for d, g in natives if g is not None}.values():
+            if hasattr(g, "_rd_equalize"):
+                g._rd_equalize()
+        new = _body_need(body, content_width, frame_height)
+        if new > need - 0.5:
+            need = new
+            break  # no progress: the diagram is not what makes the slide tall, or it reached the floor
+        need = new
+    for d, g in natives:
+        d.fit_why = f" (slide {n})"
+    if need > avail + 0.5 and any(d.at_floor for d, g in natives):
+        d = next(d for d, g in natives if d.at_floor)
+        raise ValueError(
+            f"slide {n}: diagram({d.data.get('variant')}) does not fit its {d.width:.0f}pt wide space even drawn at its "
+            f"4.0pt text floor ({d.fit_note}); it needs about {d.draw_scale * d.fit_h / max(d.nat_h, 1.0):.0%} of that. "
+            f"Use a wider cell, fewer nodes or shorter text, or move the text beside it to its own slide")
+    return need
+
+
 def _fit_slides(story, content_width, frame_height):
     """Keep every slide on one page: a body taller than the frame is scaled down (shrink) instead of spilling."""
     slides, cur = [], []
@@ -2561,11 +2793,9 @@ def _fit_slides(story, content_width, frame_height):
                 body.pop()
             _, hh = header.wrap(content_width, frame_height)
             avail = frame_height - hh - header.getSpaceAfter() - 2.0
-            need = 0.0
-            for f in body:
-                for c in (f._content if isinstance(f, KeepTogether) else [f]):
-                    _, fh = c.wrap(content_width, frame_height)
-                    need += c.getSpaceBefore() + fh + c.getSpaceAfter()
+            need = _body_need(body, content_width, frame_height)
+            if body and need > avail:
+                need = _fit_native(n, body, need, avail, content_width, frame_height)
             if body and need > avail:
                 print(f"[report-design] slide {n}: body {need:.0f}pt > {avail:.0f}pt, scaled to {avail / need:.0%}",
                       file=sys.stderr)
@@ -2677,9 +2907,12 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
     story = blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=md_path.parent)
     if presentation:
         _expand_slides_to_fill(story, content_width, frame_height, tokens["growth"]["text_card"])
+        _fill_slides(story, content_width, frame_height)
         story = _fit_slides(story, content_width, frame_height)
     else:
         story = _keep_sections(_glue_headings(story, glue_figures=not presentation, width=content_width, page_h=frame.height - frame.topPadding - frame.bottomPadding), frame.height - frame.topPadding - frame.bottomPadding)
+        while story and isinstance(story[-1], Spacer):  # v0.9.11: a trailing gap that misses the last page opened a blank one
+            story.pop()
     doc.build(story)
 
     reader = PdfReader(str(output_path))
