@@ -9,7 +9,8 @@ Run: `.venv/bin/python tests/test_parallel_stems.py`.
   other line; no 'drawn on the line' warning; the stems of one group do not cross
 - a lone vertical line whose label has no side place moves within its gap instead of carrying the label on the line
 - a lane whose runs do not overlap in height keeps the v0.9.11 route exactly (3pt nudge), so other figures are unchanged
-- a cell too narrow for every label (mixed up/down stems) keeps the text >= 85% and warns instead of shrinking further
+- mixed up/down stems (v0.9.13): a stem with no free side carries its label on its last horizontal run when no other
+  line runs near it; the 4/6 cell case then has no warning, text >= 85% and no smaller than under v0.9.12
 """
 import contextlib
 import io
@@ -121,6 +122,32 @@ CONVERGE = HEAD + """- 짧은 반응 | 1,1
 - 짧은 수긍 > 동의 처리 | 답으로 읽힘
 - 잠시 대기 > 묶어 분류 | 이어 옴
 - 잠시 대기 > 다시 묻기 | 안 이어짐"""
+MIXED_SUB = HEAD + """- 짧은 인사 | 가상:greet | 1,1
+- 정체 질문 | 가상:ask_bot | 1,3
+- 인사 응대 | 가상:reply | 2,1
+- 정체 안내 | 가상:reveal | 2,3
+- 같은 질문 다시 | 가상 결과 | 3,1
+- 다음 입력 대기 | 가상 결과 | 3,2
+- 연결 의사 확인 | 가상 결과 | 3,3
+- 짧은 인사 > 인사 응대
+- 정체 질문 > 정체 안내
+- 인사 응대 > 같은 질문 다시 | 답 대기 중
+- 인사 응대 > 다음 입력 대기 | 아니면
+- 정체 안내 > 같은 질문 다시 | 답 대기 중
+- 정체 안내 > 다음 입력 대기 | 아니면
+- 정체 안내 > 연결 의사 확인 | 사람 원함"""
+# one stem down and one up crossing in one gap (v0.9.13 fix: the horizontal-run test must reach the outer channel; the
+# source run of the up-going stem lies on the target port height of the down-going one)
+CROSS2 = """- group 입력 | 1
+- group 처리 | 2
+- 짧은 반응 | 가상:a | 1,1
+- 이어 말하기 | 가상:b | 1,2
+- 잠시 대기 | 가상:c | 2,1
+- 다시 묻기 | 가상:d | 2,2
+- 짧은 반응 > 잠시 대기
+- 이어 말하기 > 다시 묻기
+- 짧은 반응 > 다시 묻기 | 안 이어짐
+- 이어 말하기 > 잠시 대기 | 되돌아감"""
 MIXED = HEAD + """- 가벼운 요청 | 1,1
 - 확인 질문 | 1,3
 - 맞춤 응답 | 2,1
@@ -156,7 +183,13 @@ def check_figure(name, body, width=CELL, n_parallel=1, max_cross=0):
         tb = text_box(lb)
         if any(abs(a[1] - b[1]) < 0.01 and tb[1] <= a[1] <= tb[3] + 2.5 and min(a[0], b[0]) <= lb["x"] <= max(a[0], b[0])
                for a, b in zip(own[0], own[0][1:])):
-            continue  # a label on its horizontal line keeps its v0.9.11 place (on the line, white-out box)
+            # a label on its horizontal line (its v0.9.11 place, or v0.9.13 the run of a stem with no free side)
+            if len(own[0]) == 2:
+                continue  # a straight edge keeps its v0.9.11 place untouched (see the report: a pre-existing overlap)
+            mask = (tb[0] - sd.LABEL_BOX_PAD, tb[1], tb[2] + sd.LABEL_BOX_PAD, tb[3])
+            check(f"{name} '{lb['t']}' (on its horizontal run): white-out box masks no other line",
+                  not any(hits(mask, a, b) for pts in rest for a, b in zip(pts, pts[1:])))
+            continue
         d_own = min(dist(tb, a, b) for pts in own for a, b in zip(pts, pts[1:]))
         d_other = min([dist(tb, a, b) for pts in rest for a, b in zip(pts, pts[1:])] + [99.0])
         check(f"{name} '{lb['t']}': nearest line is its own ({d_own:.1f} < {d_other:.1f}pt)", d_own < d_other, (d_own, d_other))
@@ -183,14 +216,35 @@ tb = text_box(lb)
 side_gap = min(abs(tb[0] - vx), abs(tb[2] - vx)) / PX
 check(f"lone vertical line: label beside it, text {side_gap:.1f}px from the line (6-10px)", 6.0 <= side_gap <= 10.0, side_gap)
 
-# mixed up/down stems in a 4/6 cell: too narrow for every label at >= 85% text -> warned, text not shrunk below 85%
+# v0.9.13: mixed up/down stems in a 4/6 cell: every label placed (beside its stem or on its last horizontal run)
+check_figure("mixed up/down stems (4/6 cell)", MIXED, CELL, 2, max_cross=1)
+check_figure("mixed stems, two-line nodes (4/6 cell)", MIXED_SUB, CELL, 2, max_cross=1)
+# the crossing pair keeps its v0.9.12 routes and label places (its port crossings are v0.9.11's, out of this scope)
+cap, err, _ = build(CROSS2)
+got = [[(round(x, 1), round(y, 1)) for x, y in pts] for _, pts in cap["routed"]]
+V0912_CROSS2 = [[(204.6, 42.2), (303.8, 42.2)], [(204.6, 131.7), (303.8, 131.7)],
+                [(204.6, 61.7), (256.2, 61.7), (256.2, 112.2), (303.8, 112.2)],
+                [(204.6, 112.2), (250.2, 112.2), (250.2, 61.7), (303.8, 61.7)]]
+check("crossing pair, one down one up (4/6 cell): routes identical to v0.9.12, no warning",
+      got == V0912_CROSS2 and "drawn on the line" not in err, (got, err[:100]))
+check_figure("mixed stems, two-line nodes (full 16:9 width)", MIXED_SUB, 858.0, 2, max_cross=1)
+# smallest label text of each fixture under v0.9.12 (measured on the v0.9.12 scripts; the ladder label size is 9pt)
+V0912_SIZE = {(nm, w): 9.0 for nm in ("MIXED", "MIXED_SUB", "FAN3_LONG", "CONVERGE") for w in (CELL, 858.0)}
+# text size: the v0.9.13 plan may not shrink the text more than v0.9.12 did (the gap grows first)
+for nm, body in (("MIXED", MIXED), ("MIXED_SUB", MIXED_SUB), ("FAN3_LONG", FAN3_LONG), ("CONVERGE", CONVERGE)):
+    for w in (CELL, 858.0):
+        s_new = min(lb["size"] for lb in build(body, w)[0]["labels"])
+        check(f"{nm} at {w:.0f}pt: label text {s_new:.2f}pt >= v0.9.12 {V0912_SIZE[(nm, w)]:.2f}pt",
+              s_new >= V0912_SIZE[(nm, w)] - 1e-6, s_new)
+
+# mixed up/down stems in a 4/6 cell: text not shrunk below 85%, no warning
 cap, err, svg = build(MIXED)
 import re  # noqa: E402
 sizes = [float(v) for v in re.findall(r'font-size="([\d.]+)"', svg)]
 full = sd.ladder_sizes(slide_ladder(TOK), sd.SVG_LADDER)["label"]
 lab = [lb["size"] for lb in cap["labels"]]
 check("narrow mixed case: label text kept >= 85% of the layout size", min(lab) >= full * sd.STEM_FIT_MIN - 1e-6, (min(lab), full))
-check("narrow mixed case: labels left on their line are warned", "drawn on the line" in err, err[:120])
+check("narrow mixed case: no label left on its line", "drawn on the line" not in err, err[:120])
 vs = [(a, b) for _, pts in cap["routed"] for a, b in zip(pts, pts[1:]) if abs(a[0] - b[0]) < 0.01]
 gaps = [abs(a[0] - c[0]) for i, (a, b) in enumerate(vs) for c, d in vs[i + 1:]
         if min(max(a[1], b[1]), max(c[1], d[1])) - max(min(a[1], b[1]), min(c[1], d[1])) > 0.5]
@@ -202,10 +256,10 @@ def col_gap(cap):
     return min(o["x"] - (a["x"] + a["w"]) for a in b.values() for o in b.values() if o["col"] == a["col"] + 1)
 
 
-cap_new = build(FAN3_LONG)[0]
+cap_new = build(MIXED)[0]
 _sg = sd._stem_gutter
 sd._stem_gutter = lambda gutter, *a, **k: gutter  # the gap without the v0.9.12 request
-cap_old = build(FAN3_LONG)[0]
+cap_old = build(MIXED)[0]
 sd._stem_gutter = _sg
 check(f"gap between columns widened for the stems and labels ({col_gap(cap_old):.1f} -> {col_gap(cap_new):.1f}pt)",
       col_gap(cap_new) > col_gap(cap_old) + 1.0, (col_gap(cap_old), col_gap(cap_new)))
@@ -241,6 +295,55 @@ old = sd._route(edges, boxes, 40.0)
 new = sd._route(edges, boxes, 40.0, 9.0, 5.0, {})
 check("lane without height overlap: route identical to v0.9.11", [p for _, p in old] == [p for _, p in new],
       ([p for _, p in old], [p for _, p in new]))
+
+# v0.9.13 vs v0.9.12 in the ratio-fit range (text 85-100% of the layout size): rendered end to end in a `columns 2 4/6`
+# cell, the smallest text of each figure is no smaller than under v0.9.12 (fit scale and size measured on the v0.9.12
+# scripts: fan of 3 with long labels 0.890 / 8.01pt, longer 0.908 / 8.17pt; mixed stems with long labels 0.908 / 8.17pt)
+import tempfile  # noqa: E402
+
+
+def fan_md(a, b, c):
+    return f"""- group 입력 | 1
+- group 1차 처리 | 2
+- group 결과 | 3
+- 선택 되돌림 | 가상:withdraw | 1,1
+- 되돌림 확인 | 가상:verify | 2,1
+- 이전 단계로 | 가상 결과 | 3,1
+- 하던 단계 계속 | 가상 결과 | 3,2
+- 고친 값으로 확인 | 가상 결과 | 3,3
+- 선택 되돌림 > 되돌림 확인
+- 되돌림 확인 > 이전 단계로 | {a}
+- 되돌림 확인 > 하던 단계 계속 | {b}
+- 되돌림 확인 > 고친 값으로 확인 | {c}"""
+
+
+FIT_CASES = [("fan, long labels", fan_md("동의하면", "불복 의사 표시", "값을 정정"), 0.890, 8.01),
+             ("fan, longer labels", fan_md("동의하면", "불복 의사를 밝힘", "고친 값을 말함"), 0.908, 8.17),
+             ("mixed, long labels", MIXED_SUB.replace("| 답 대기 중", "| 답을 기다리는 중").replace("| 아니면", "| 그렇지 않으면"),
+              0.908, 8.17)]
+for nm, body, v_fit, v_min in FIT_CASES:
+    log = []
+    _bsd = rm.build_svg_diagram
+
+    def _rec(*a, **k):
+        out = _bsd(*a, **k)
+        log.append((k.get("fit_scale", 1.0), min(float(v) for v in re.findall(r'font-size="([\d.]+)"', out[0]))))
+        return out
+    rm.build_svg_diagram = _rec
+    with tempfile.TemporaryDirectory() as td:
+        md = Path(td) / "x.md"
+        md.write_text("---\ntitle: 가상\n---\n\n---\n\n## 가상\n\n````columns 2 4/6\n- 가상 설명입니다\n|||\n"
+                      f"```diagram architecture\n{body}\n```\n````\n", encoding="utf-8")
+        argv, sys.argv = sys.argv, ["render_md.py", "-i", str(md), "-o", str(Path(td) / "x.pdf"), "--layout", "slide",
+                                    "--allow-blank-pages"]
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                rm.main()
+        finally:
+            sys.argv, rm.build_svg_diagram = argv, _bsd
+    fit, low = log[-1]
+    check(f"ratio-fit range, {nm}: smallest text {low:.2f}pt (fit {fit:.3f}) >= v0.9.12 {v_min:.2f}pt (fit {v_fit:.3f})",
+          low >= v_min - 1e-6 and fit >= v_fit - 1e-3, log)  # values rounded to 3 decimals
 
 print()
 print("ALL PASS" if not fails else f"{len(fails)} FAIL")

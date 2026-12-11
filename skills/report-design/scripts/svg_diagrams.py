@@ -612,8 +612,8 @@ def _need_gap(need, gap, scalable, chan):
 def _spread_stems(routed, idxs, gutter, size, zpad, need):
     """v0.9.12: give each parallel stem of one lane its own x, STEM_PITCH apart (channel 0 nearest the targets). Of the
     orders of the stems over the channels, the one with the fewest line crossings wins, then the one that leaves every
-    labelled stem a free stretch beside it (on the target side where the stems nearer the targets are absent, or on the
-    source side of the outermost stem), then shorter runs nearer the targets. The gap is split so the target side holds a
+    labelled stem a place for its label (see plan(): beside it on the target side, v0.9.13 on its last horizontal run,
+    or on the source side of the outermost stem), then (v0.9.13) the narrowest gap, then shorter runs nearer the targets. The gap is split so the target side holds a
     label beside the nearest stem (LABEL_SIDE_GAP + label + white-out + zone border zpad) and the source side EDGE_MIN_RUN,
     or a label when the outermost stem carries one there; the group stays centred when the gap allows. What the channels
     and labels need goes to `need` (the builder lays the figure out again with that gap)."""
@@ -622,6 +622,7 @@ def _spread_stems(routed, idxs, gutter, size, zpad, need):
     n = len(idxs)
     span = (n - 1) * STEM_PITCH
     spans = [_stem_span(routed, i, k) for i, k in idxs]
+    ends = [routed[i][1][k + 1][1] for i, k in idxs]  # height of each stem's last horizontal run (into the target)
     labels = [routed[i][0] for i, _ in idxs]
     lws = [_label_width(e["label"], size, e["focal"]) if e["label"] else 0.0 for e in labels]
     lhs = [size * 1.35 + (len(_label_lines(e["label"])) - 1) * size * 1.2 + 4.0 if e["label"] else 0.0 for e in labels]
@@ -629,6 +630,21 @@ def _spread_stems(routed, idxs, gutter, size, zpad, need):
     others = [pts for j, (_, pts) in enumerate(routed) if j not in members]
     if need is not None:
         need.setdefault("spread", set()).update(id(routed[i][0]) for i in members)
+
+    # v0.9.13: a stem's last horizontal run can carry its label only when no other horizontal line runs within half a
+    # label height of it between the group's channels and the target (the label sits on the run with a white-out box)
+    flat = [(min(a[0], b[0]), max(a[0], b[0]), a[1]) for pts in [p for _, p in routed] for a, b in zip(pts, pts[1:])
+            if abs(a[1] - b[1]) < 0.01 and abs(a[0] - b[0]) > 0.5]
+
+    def _h_free(g):
+        i, k = idxs[g]
+        tx, y = routed[i][1][-1][0], ends[g]
+        far = x0 - tdir * (span + STEM_PITCH)  # the runs reach as far as the outermost channel once the stems spread
+        lo, hi = min(far, tx), max(far, tx)
+        own = {(min(a[0], b[0]), max(a[0], b[0]), a[1]) for a, b in zip(routed[i][1], routed[i][1][1:])}
+        return not any(x1 < hi - 0.5 and x2 > lo + 0.5 and abs(yy - y) < lhs[g] / 2 + 2.0
+                       for x1, x2, yy in flat if (x1, x2, yy) not in own)
+    h_free = [_h_free(g) if lws[g] else True for g in range(n)]
 
     def xs_for(near):
         return [near - tdir * STEM_PITCH * m for m in range(n)]
@@ -640,32 +656,54 @@ def _spread_stems(routed, idxs, gutter, size, zpad, need):
             out[i][k], out[i][k + 1] = (xs[m], out[i][k][1]), (xs[m], out[i][k + 1][1])
         return out
 
-    def sides(order):
-        """Per channel: 't' (target side free), 's' (source side of the outermost stem), '' (no label), None (no place)."""
-        out = []
+    def plan(order):
+        """Where each labelled stem's label goes and the gap that takes: per channel 't' (beside the stem on the target
+        side, where the stems nearer the target are absent), 'h' (v0.9.13: on the stem's last horizontal run, between the
+        stems that cross it and the target), 's' (source side of the outermost stem) or '' (no label). The target-side room
+        is measured from the nearest channel, so a stem m channels out needs m x STEM_PITCH less (v0.9.13). Returns
+        (kinds, room_t, room_s, label widths on the target side, on the source side)."""
+        kinds, req_t, req_s, lw_t, lw_s = [], [zpad + EDGE_MIN_RUN], zpad + EDGE_MIN_RUN, 0.0, 0.0
+        side_t = LABEL_SIDE_GAP + LABEL_BOX_PAD + 1.0
         for m, g in enumerate(order):
             if not lws[g]:
-                out.append("")
-            elif _free_window(spans[g], [spans[h] for h in order[:m]], lhs[g]):
-                out.append("t")
-            elif _free_window(spans[g], [spans[h] for h in order[m + 1:]], lhs[g]):
-                out.append("s" if m == n - 1 else None)
+                kinds.append("")
+                continue
+            if _free_window(spans[g], [spans[h] for h in order[:m]], lhs[g]):
+                kinds.append("t")
+                req_t.append(zpad + side_t + lws[g] - m * STEM_PITCH)
+                lw_t = max(lw_t, lws[g])
+                continue
+            # 'h': the last horizontal run goes from the stem to the target; stems nearer the target that span its height
+            # cross it, so the label sits past the one nearest the target (j), LABEL_SIDE_GAP clear of it
+            cut = [j for j in range(m) if spans[order[j]][0] + 0.5 < ends[g] < spans[order[j]][1] - 0.5]
+            j = min(cut) if cut else m
+            h_req = zpad + LABEL_SIDE_GAP + lws[g] + 2 * LABEL_BOX_PAD + 1.0 - j * STEM_PITCH
+            s_ok = m == n - 1  # nothing lies outside the outermost stem
+            s_req = zpad + side_t + lws[g]
+            if not h_free[g]:
+                kinds.append("s" if s_ok else None)
+                if s_ok:
+                    req_s, lw_s = max(req_s, s_req), max(lw_s, lws[g])
+                continue
+            # the outermost stem: its source side when that asks less gap in all than the horizontal run (v0.9.12 choice)
+            if s_ok and s_req - req_s <= max(h_req - max(req_t), 0.0):
+                kinds.append("s")
+                req_s, lw_s = max(req_s, s_req), max(lw_s, lws[g])
             else:
-                out.append(None)
-        return out
+                kinds.append("h")
+                req_t.append(h_req)
+                lw_t = max(lw_t, lws[g])
+        return kinds, max(req_t), req_s, lw_t, lw_s
 
     def score(order):
         ps = list(paths(order, xs_for(x0 + tdir * span / 2)).values())
         c = sum(_path_cross(p, q) for p in ps for q in others)
         c += sum(_path_cross(ps[a], ps[b]) for a in range(len(ps)) for b in range(a + 1, len(ps)))
-        return c, sides(order).count(None), [spans[g][1] - spans[g][0] for g in order]
+        kinds, rt, rs, _, _ = plan(order)
+        return c, kinds.count(None), round(rt + rs, 3), [spans[g][1] - spans[g][0] for g in order]  # v0.9.13: then the narrowest gap
     orders = itertools.permutations(range(n)) if n <= 6 else [sorted(range(n), key=lambda g: spans[g][1] - spans[g][0])]
     best = min(orders, key=score)
-    sd = sides(best)
-    lw_t = max([lws[g] for g, sd_ in zip(best, sd) if sd_ == "t"] + [0.0])
-    lw_s = max([lws[g] for g, sd_ in zip(best, sd) if sd_ == "s"] + [0.0])
-    room_t = zpad + (LABEL_SIDE_GAP + lw_t + LABEL_BOX_PAD + 1.0 if lw_t else EDGE_MIN_RUN)
-    room_s = zpad + max(EDGE_MIN_RUN, LABEL_SIDE_GAP + lw_s + LABEL_BOX_PAD + 1.0 if lw_s else 0.0)
+    _, room_t, room_s, lw_t, lw_s = plan(best)
     total = room_s + span + room_t
     if need is not None:
         _need_gap(need, total, lw_t + lw_s, 2 * (zpad + EDGE_MIN_RUN) + span)
@@ -811,11 +849,13 @@ def _draw_edges(svg, routed, boxes=None, warn=True):
     whose box clears every node, earlier label, line and zone border and (v0.9.12) is nearer its own line than any other
     is taken; with none free the old place stays, with a warning. Labels whose old place is on a horizontal segment are
     unchanged. v0.9.12: before anything is drawn, a vertical line whose label has no side place moves sideways within its
-    gap (nearest first, no new crossing, off every node) to the first x where it has one. Returns the labels left on their
-    line (warned here unless warn=False; the builders warn after their final layout)."""
+    gap (nearest first, no new crossing, off every node) to the first x where it has one. v0.9.13: a label still without a
+    side place tries its own horizontal runs before the line. Returns (labels left on their line, warned here unless
+    warn=False as the builders warn after their final layout; labels with no side place, for the gap request)."""
     p, s = svg.p, svg.s
     placed = []  # label boxes already drawn (x0, y0, x1, y1): a later label never sits on an earlier one (v0.9.7)
-    failed = []  # v0.9.12: (edge, line x) of labels left on their vertical line, for the builder's gap request
+    failed = []  # v0.9.12: edges whose label is left on its vertical line (warned)
+    no_side = []  # v0.9.13: edges whose label found no side place (on its horizontal run or on the line): gap request
 
     def _box(cx, y, label, focal):
         nl = len(_label_lines(label))
@@ -897,6 +937,17 @@ def _draw_edges(svg, routed, boxes=None, warn=True):
         side = [d for c, v, sg in on_line if v for d in _side(e, sg, c)]
         return old[0], True, next((d for d in side if _free(_box(d[0], d[1], e["label"], e["focal"]), (e, pts))), None)
 
+    def _hrun(e, pts):
+        """v0.9.13: a spot on one of the edge's own horizontal runs (on the line, white-out box, as a horizontal label),
+        the run into the target first: clear of every other line, node, earlier label and zone border, and nearer its
+        own line than any other by LABEL_SIDE_GAP. None when there is none."""
+        own = set(zip(pts, pts[1:]))
+        segs = [sg for sg in segs_all if sg not in own]
+        runs = [sg for sg in zip(pts, pts[1:]) if abs(sg[0][1] - sg[1][1]) < 0.01 and abs(sg[0][0] - sg[1][0]) > 0.5]
+        runs.sort(key=lambda sg: (sg[1] != pts[-1], -abs(sg[0][0] - sg[1][0])))
+        return next((c for sg in runs for c in _spots(e, sg)
+                     if _free(_box(c[0], c[1], e["label"], e["focal"]), (e, pts), segs)), None)
+
     def _shift(n, e, pts):
         """v0.9.12: the edge's points with one vertical run moved sideways (1pt steps, nearest first, up to 60pt; both
         turns kept at least STUB long, off every node, no more crossings than before) to the first x whose run has a free
@@ -949,15 +1000,18 @@ def _draw_edges(svg, routed, boxes=None, warn=True):
         if not vertical:
             pick = old
         elif pick is None:
-            pick = old
-            failed.append(e)
+            no_side.append(e)
+            pick = _hrun(e, pts)  # v0.9.13: no side place -> on its own horizontal run, before falling back to the line
+            if pick is None:
+                pick = old
+                failed.append(e)
         cx, y = pick
         placed.append(_box(cx, y, e["label"], e["focal"]))
         color = p["accent"] if e["focal"] else p["muted"]
         svg.label_box(cx, y, e["label"], s["label"], color, bold=e["focal"])
     if warn:
         _warn_labels(failed)
-    return failed
+    return failed, no_side
 
 
 def _warn_labels(failed):
@@ -966,10 +1020,11 @@ def _warn_labels(failed):
               f"its vertical line; drawn on the line. Widen the gap (fewer columns, shorter label)", file=sys.stderr)
 
 
-def _label_gap(need, failed, size, zpad, gutter):
-    """v0.9.12: a label left on a lone vertical line (not one of the parallel stems) asks for a gap that holds it beside
-    its line on either side of the centred line; the parallel stems' own request is already in `need`."""
-    for e in failed:
+def _label_gap(need, no_side, size, zpad, gutter):
+    """v0.9.12: a label with no side place on a lone vertical line (not one of the parallel stems) asks for a gap that
+    holds it beside its line on either side of the centred line, also when v0.9.13 put it on its horizontal run (the
+    wider gap still brings it beside its line, as in v0.9.12); the parallel stems' own request is already in `need`."""
+    for e in no_side:
         if id(e) in need.get("spread", ()):
             continue
         lw = _label_width(e["label"], size, e["focal"])
@@ -1435,8 +1490,8 @@ def build_architecture(data, width, palette, sizes, presentation=False, gap_extr
                 raise SvgDiagramError(f"{e['path']}: unknown node '{e[end]}' (use a node title)")
     need, zpad = {}, 5.0 if data["groups"] else 0.0
     routed = _route(data["edges"], boxes, gutter, s["label"], zpad, need)
-    failed = _draw_edges(svg, routed, boxes, warn=False)
-    _label_gap(need, failed, s["label"], zpad, gutter)
+    failed, no_side = _draw_edges(svg, routed, boxes, warn=False)
+    _label_gap(need, no_side, s["label"], zpad, gutter)
     if stem_need is None and need.get("gutter", 0.0) > gutter + 0.01:  # v0.9.12: lay out again with the gap asked for
         return build_architecture(data, width, palette, sizes, *relayout, (need["gutter"], need["label"], need["chan"]))
     _warn_labels(failed)
@@ -1544,8 +1599,8 @@ def build_schema(data, width, palette, sizes, gap_extra=0.0, fill=False, stem_ne
                 raise SvgDiagramError(f"{e['path']}: unknown table '{e[end]}' (use a table name)")
     need = {}
     routed = _route(data["edges"], boxes, gutter, s["label"], 0.0, need)
-    failed = _draw_edges(svg, routed, boxes, warn=False)
-    _label_gap(need, failed, s["label"], 0.0, gutter)
+    failed, no_side = _draw_edges(svg, routed, boxes, warn=False)
+    _label_gap(need, no_side, s["label"], 0.0, gutter)
     if stem_need is None and need.get("gutter", 0.0) > gutter + 0.01:  # v0.9.12: lay out again with the gap asked for
         return build_schema(data, width, palette, sizes, *relayout, (need["gutter"], need["label"], need["chan"]))
     _warn_labels(failed)
