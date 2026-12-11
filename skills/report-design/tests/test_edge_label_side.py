@@ -40,9 +40,10 @@ CAP = {}
 _draw, _label_box = sd._draw_edges, sd._Svg.label_box
 
 
-def rec_draw(svg, routed, boxes=None):
+def rec_draw(svg, routed, boxes=None, warn=True):
+    out = _draw(svg, routed, boxes, warn)  # v0.9.12: may move a lone vertical line, so record the drawn points
     CAP.update(svg=svg, routed=[(e, list(p)) for e, p in routed], boxes=boxes)
-    return _draw(svg, routed, boxes)
+    return out
 
 
 def rec_label(self, x, y, t, size, fill, bold=True):

@@ -38,9 +38,9 @@ CAP = {}
 _route, _label_box, _arrow = sd._route, sd._Svg.label_box, sd._Svg.arrow
 
 
-def rec_route(edges, boxes, gutter):
+def rec_route(edges, boxes, gutter, *rest):
     CAP.update(boxes=boxes, gutter=gutter)
-    return _route(edges, boxes, gutter)
+    return _route(edges, boxes, gutter, *rest)
 
 
 def rec_label(self, x, y, t, size, fill, bold=True):
