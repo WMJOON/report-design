@@ -146,25 +146,6 @@ subtitle: 2099년 4분기 · 가상 데이터
 
 ---
 
-### Academic 2단 조판 (v0.10.0)
-
-`--layout academic` 은 제목 블록과 개요(`## 개요`/`## Overview`)만 전체 폭이고, 그 아래 본문 전체가 하나의 연속 2단 흐름(왼쪽 → 오른쪽 → 다음 쪽)이다. 본문 중간 전체 폭 띠·`flow: wide`·자동 승격·절 바뀜 쪽나눔은 없다. `<!-- flow: … -->` 는 진단만 하고 실행하지 않으며 `<!-- pagebreak -->` 는 `rd:honorExplicitPageBreaks true` 가 아니면 경고와 함께 무시한다. 수식·5행 이하 표·그림은 쪼개지 않고, 긴 표는 행 단위로 나누며 머리글을 반복한다. 마지막 쪽만 단 균형을 맞춘다. 토큰과 한계는 SKILL.md 의 "Academic two-column layout" 참고. 예: `skills/report-design/examples/sample-academic.md`, `skills/report-design/tests/fixtures/academic-layout.md`.
-
-
-### 벡터 차트를 공통 패널에 (v0.10.0)
-
-````markdown
-```diagram svgchart label=88%
-eyebrow: TRUST CALIBRATION
-path: figures/trust-calibration.svg
-theme: inherit
-data_kind: conceptual
-caption: 실제 역량과 주관적 신뢰의 관계를 설명하기 위한 개념도.
-```
-````
-
-SVG 파일에는 Plot(축·영역·선·라벨)만 담습니다. 배경·테두리·eyebrow·캡션은 bar·quadrant 같은 네이티브 다이어그램과 같은 코드가 그려서 모양이 같습니다. `theme: inherit` 이면 `data-rd-role="primary|accent|accent-tint|…"` 를 테마 색으로 바꾸고, `preserve` 는 파일의 색을 그대로 둡니다. `data_kind`(conceptual / synthetic / measured)는 캡션에 `[개념도 · 실측값 아님]` 처럼 붙고, measured 는 `source`·`source_locator` 가 필요합니다. 경로는 Markdown 파일 폴더 안만 허용하며, script·foreignObject·래스터 이미지·외부 참조는 오류입니다. 문법과 한계는 `skills/report-design/references/diagram-grammar.md` 15c, 예시는 `skills/report-design/examples/sample-chart-panel.md` 입니다.
-
 ## RESULT :: 자동 검증 도입 후 재작업이 절반으로 줄었습니다
 
 헤드라인 바로 아래 문단은 리드 문단이 됩니다. 결론을 한두 문장으로 먼저 말해 주세요.
@@ -184,6 +165,25 @@ SVG 파일에는 Plot(축·영역·선·라벨)만 담습니다. 배경·테두�
 - 헤드라인 **바로 아래 문단**은 조금 큰 회색 글씨의 **리드 문단**으로 표시됩니다.
 - 헤드라인이 없거나 두 개인 슬라이드는 렌더링 전에 알려 줍니다. 슬라이드 안의 소제목은 `###`을 씁니다.
 - 내용이 적은 슬라이드도 아래가 비지 않도록 카드와 다이어그램이 화면 높이에 맞춰 늘어납니다.
+
+### Academic 2단 조판 (v0.10.0)
+
+`--layout academic` 은 제목 블록과 개요(`## 개요`/`## Overview`)만 전체 폭이고, 그 아래 본문 전체가 하나의 연속 2단 흐름(왼쪽 → 오른쪽 → 다음 쪽)이다. 본문 중간 전체 폭 띠·`flow: wide`·자동 승격·절 바뀜 쪽나눔은 없다. `<!-- flow: … -->` 는 진단만 하고 실행하지 않으며 `<!-- pagebreak -->` 는 `rd:honorExplicitPageBreaks true` 가 아니면 경고와 함께 무시한다. 수식·5행 이하 표·그림은 쪼개지 않고, 긴 표는 행 단위로 나누며 머리글을 반복한다. 마지막 쪽만 단 균형을 맞춘다. 토큰과 한계는 SKILL.md 의 "Academic two-column layout" 참고. 예: `skills/report-design/examples/sample-academic.md`, `skills/report-design/tests/fixtures/academic-layout.md`.
+
+
+### 벡터 차트를 공통 패널에 (v0.10.0)
+
+````markdown
+```diagram svgchart label=88%
+eyebrow: TRUST CALIBRATION
+path: figures/trust-calibration.svg
+theme: inherit
+data_kind: conceptual
+caption: 실제 역량과 주관적 신뢰의 관계를 설명하기 위한 개념도.
+```
+````
+
+SVG 파일에는 Plot(축·영역·선·라벨)만 담습니다. 배경·테두리·eyebrow·캡션은 bar·quadrant 같은 네이티브 다이어그램과 같은 코드가 그려서 모양이 같습니다. `theme: inherit` 이면 `data-rd-role="primary|accent|accent-tint|…"` 를 테마 색으로 바꾸고, `preserve` 는 파일의 색을 그대로 둡니다. `data_kind`(conceptual / synthetic / measured)는 캡션에 `[개념도 · 실측값 아님]` 처럼 붙고, measured 는 `source`·`source_locator` 가 필요합니다. 경로는 Markdown 파일 폴더 안만 허용하며, script·foreignObject·래스터 이미지·외부 참조는 오류입니다. 문법과 한계는 `skills/report-design/references/diagram-grammar.md` 15c, 예시는 `skills/report-design/examples/sample-chart-panel.md` 입니다.
 
 ### 자주 쓰는 블록
 
