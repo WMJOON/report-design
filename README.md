@@ -8,6 +8,10 @@ Markdown(`.md`) 파일 하나로 **한국어 A4 보고서**와 **16:9 발표 슬
 | :---: | :---: | :---: |
 | ![슬라이드 예시](docs/samples/sample-slides-16x9-3.png) | ![A4 예시](docs/samples/sample-handbook-a4-1.png) | ![A4 가로 예시](docs/samples/sample-landscape-diagrams-a4-1.png) |
 
+| A4 Academic 2단 | 벡터 차트 패널 | 수식 블록 |
+| :---: | :---: | :---: |
+| ![Academic 2단 예시](docs/samples/sample-academic-a4-1.png) | ![차트 패널 예시](docs/samples/sample-chart-panel-a4-1.png) | ![수식 예시](docs/samples/sample-math-a4-1.png) |
+
 더 많은 출력 예시는 [`docs/` 샘플 모음](docs/README.md)에 있습니다.
 
 ---
@@ -170,6 +174,8 @@ subtitle: 2099년 4분기 · 가상 데이터
 
 `--layout academic` 은 제목 블록과 개요(`## 개요`/`## Overview`)만 전체 폭이고, 그 아래 본문 전체가 하나의 연속 2단 흐름(왼쪽 → 오른쪽 → 다음 쪽)이다. 본문 중간 전체 폭 띠·`flow: wide`·자동 승격·절 바뀜 쪽나눔은 없다. `<!-- flow: … -->` 는 진단만 하고 실행하지 않으며 `<!-- pagebreak -->` 는 `rd:honorExplicitPageBreaks true` 가 아니면 경고와 함께 무시한다. 수식·5행 이하 표·그림은 쪼개지 않고, 긴 표는 행 단위로 나누며 머리글을 반복한다. 마지막 쪽만 단 균형을 맞춘다. 토큰과 한계는 SKILL.md 의 "Academic two-column layout" 참고. 예: `skills/report-design/examples/sample-academic.md`, `skills/report-design/tests/fixtures/academic-layout.md`.
 
+예시: [`sample-academic.md`](skills/report-design/examples/sample-academic.md) → [`sample-academic-a4.pdf`](docs/samples/sample-academic-a4.pdf)(3쪽), 표·수식·차트를 모두 넣은 [`academic-layout.md`](skills/report-design/tests/fixtures/academic-layout.md).
+
 
 ### 벡터 차트를 공통 패널에 (v0.10.0)
 
@@ -184,6 +190,8 @@ caption: 실제 역량과 주관적 신뢰의 관계를 설명하기 위한 개�
 ````
 
 SVG 파일에는 Plot(축·영역·선·라벨)만 담습니다. 배경·테두리·eyebrow·캡션은 bar·quadrant 같은 네이티브 다이어그램과 같은 코드가 그려서 모양이 같습니다. `theme: inherit` 이면 `data-rd-role="primary|accent|accent-tint|…"` 를 테마 색으로 바꾸고, `preserve` 는 파일의 색을 그대로 둡니다. `data_kind`(conceptual / synthetic / measured)는 캡션에 `[개념도 · 실측값 아님]` 처럼 붙고, measured 는 `source`·`source_locator` 가 필요합니다. 경로는 Markdown 파일 폴더 안만 허용하며, script·foreignObject·래스터 이미지·외부 참조는 오류입니다. 문법과 한계는 `skills/report-design/references/diagram-grammar.md` 15c, 예시는 `skills/report-design/examples/sample-chart-panel.md` 입니다.
+
+예시: [`sample-chart-panel.md`](skills/report-design/examples/sample-chart-panel.md) → [`sample-chart-panel-a4.pdf`](docs/samples/sample-chart-panel-a4.pdf)(2쪽), SVG는 [`examples/figures/`](skills/report-design/examples/figures/).
 
 ### 자주 쓰는 블록
 
@@ -283,6 +291,9 @@ center: 지속 자산화
 
 예시 Markdown은 [`skills/report-design/examples/`](skills/report-design/examples/)에 있습니다. 모두 가상 데이터입니다.
 
+- `sample-academic.md`: A4 3쪽 Academic 2단 논문형 (전체 폭 제목·개요, 연속 2단 본문, 수식·표·차트, `--layout academic`)
+- `sample-chart-panel.md`: A4 2쪽 `diagram svgchart` (SVG Plot 3종을 공통 패널에, 네이티브 `bar`·`quadrant`와 나란히, `--layout academic`)
+- `sample-math.md`, `sample-math-edge.md`: `$$` 수식 블록 기본·경계 사례
 - `sample-handbook.md`: A4 3쪽 종합 핸드북 (다이어그램 5종, 표, 체크리스트, 결정문)
 - `sample-architecture-rfc.md`: A4 2쪽 기술 제안서 (`corporate` 테마, 3단·2×2 카드)
 - `sample-weekly-brief.md`: A4 1쪽 주간 브리프 (지표, 단계 흐름, 순환 구조)

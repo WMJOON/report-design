@@ -181,3 +181,36 @@
 | Matrix (12행 × 5열) |
 | :---: |
 | ![Landscape Matrix](samples/sample-landscape-matrix-a4-1.png) |
+
+---
+
+## 13. A4 Academic 2단 (`--layout academic`, `editorial.ttl`, [PDF 다운로드](samples/sample-academic-a4.pdf))
+
+- 제목 블록과 개요(`## 개요`)만 전체 폭이고, 본문 전체가 하나의 연속 2단 흐름(왼쪽 → 오른쪽 → 다음 쪽)입니다. 수식·5행 이하 표는 쪼개지지 않고, 긴 표는 머리글을 반복하며 행 단위로 나뉩니다. 마지막 쪽만 단 높이를 맞춥니다.
+- 원본: `skills/report-design/examples/sample-academic.md`
+
+| 1쪽 · 전체 폭 개요 + 2단 본문 | 2쪽 · 수식·표·도식 | 3쪽 · 마지막 쪽 균형 |
+| :---: | :---: | :---: |
+| ![Academic 1](samples/sample-academic-a4-1.png) | ![Academic 2](samples/sample-academic-a4-2.png) | ![Academic 3](samples/sample-academic-a4-3.png) |
+
+---
+
+## 14. 벡터 차트 패널 `diagram svgchart` (`--layout academic`, [PDF 다운로드](samples/sample-chart-panel-a4.pdf))
+
+- SVG Plot 3종(보정 영역, 스텝·선 혼합, 신뢰도 다이어그램)이 네이티브 `quadrant`·`bar`와 같은 공통 패널에 담깁니다. 캡션에는 데이터 성격(`개념도`·`가상 데이터`·`실측`)이 붙고, 실측 ECE는 네이티브 `bar`로 그립니다.
+- 원본: `skills/report-design/examples/sample-chart-panel.md`, SVG: `skills/report-design/examples/figures/`
+
+| 1쪽 · 개념도 3종 + 사분면 + 실측 ECE | 2쪽 |
+| :---: | :---: |
+| ![Chart panel 1](samples/sample-chart-panel-a4-1.png) | ![Chart panel 2](samples/sample-chart-panel-a4-2.png) |
+
+---
+
+## 15. 수식 블록 (`$$ … $$`, [PDF 다운로드](samples/sample-math-a4.pdf))
+
+- 단독 `$$` 줄로 쓴 디스플레이 수식이 벡터로 그려집니다. 경계 사례는 [`sample-math-edge-a4.pdf`](samples/sample-math-edge-a4.pdf)입니다.
+- 원본: `skills/report-design/examples/sample-math.md`, `sample-math-edge.md`
+
+| 수식 블록 |
+| :---: |
+| ![Math](samples/sample-math-a4-1.png) |
