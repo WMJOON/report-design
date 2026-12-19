@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 216 138" width="216" height="138">
+  <polygon points="34,106 34,10 202,10" data-rd-role="accent-tint" fill="#FBF0EC"/>
+  <polygon points="34,106 202,106 202,10" data-rd-role="primary-tint" fill="#E8EDF3"/>
+  <line x1="34" y1="106" x2="34" y2="6" data-rd-role="ink" stroke="#2D3142" stroke-width="1"/>
+  <line x1="34" y1="106" x2="206" y2="106" data-rd-role="ink" stroke="#2D3142" stroke-width="1"/>
+  <polygon points="34,3 31,9 37,9" data-rd-role="ink" fill="#2D3142"/>
+  <polygon points="210,106 204,103 204,109" data-rd-role="ink" fill="#2D3142"/>
+  <line x1="34" y1="106" x2="202" y2="10" data-rd-role="primary" stroke="#17365D" stroke-width="1.6"/>
+  <text x="50" y="30" font-family="Pretendard" font-size="8.5" font-weight="700" data-rd-role="accent" fill="#BF4520">과잉 신뢰</text>
+  <text x="50" y="39" font-family="Pretendard" font-size="6.8" data-rd-role="muted" fill="#4F5D75">Overtrust</text>
+  <text x="124" y="96" font-family="Pretendard" font-size="8.5" font-weight="700" data-rd-role="primary" fill="#17365D">과소 신뢰</text>
+  <text x="86" y="70" font-family="Pretendard" font-size="7" font-weight="600" data-rd-role="ink" fill="#2D3142" transform="rotate(-29.8 86 70)">적정 신뢰 (y = x)</text>
+  <text x="120" y="122" font-family="Pretendard" font-size="7.2" data-rd-role="muted" fill="#4F5D75" text-anchor="middle">시스템의 실제 역량</text>
+  <text x="0" y="0" font-family="Pretendard" font-size="7.2" data-rd-role="muted" fill="#4F5D75" text-anchor="middle" transform="translate(14 58) rotate(-90)">인간의 주관적 신뢰</text>
+</svg>

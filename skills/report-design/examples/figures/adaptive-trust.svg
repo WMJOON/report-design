@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 216 150" width="216" height="150">
+  <rect x="100" y="12" width="40" height="92" data-rd-role="accent-tint" fill="#FBF0EC"/>
+  <line x1="34" y1="108" x2="34" y2="8" data-rd-role="ink" stroke="#2D3142" stroke-width="1"/>
+  <line x1="34" y1="108" x2="206" y2="108" data-rd-role="ink" stroke="#2D3142" stroke-width="1"/>
+  <polygon points="34,4 31,10 37,10" data-rd-role="ink" fill="#2D3142"/>
+  <polygon points="211,108 205,105 205,111" data-rd-role="ink" fill="#2D3142"/>
+  <path d="M34 38 H100 V72 H160 V50 H204" data-rd-role="primary" fill="none" stroke="#17365D" stroke-width="1.8"/>
+  <path d="M34 42 H100 L112 42 L128 56 L140 72 L160 72 L176 56 L204 52" data-rd-role="accent" fill="none" stroke="#BF4520" stroke-width="1.6" stroke-dasharray="4 2.5"/>
+  <line x1="122" y1="12" x2="122" y2="104" data-rd-role="ink" stroke="#2D3142" stroke-width="0.8" stroke-dasharray="2 2"/>
+  <text x="122" y="9" font-family="Pretendard" font-size="7" font-weight="600" data-rd-role="ink" fill="#2D3142" text-anchor="middle">보정 단서</text>
+  <text x="38" y="30" font-family="Pretendard" font-size="7.5" font-weight="700" data-rd-role="primary" fill="#17365D">실제 역량</text>
+  <text x="168" y="92" font-family="Pretendard" font-size="7.5" font-weight="700" data-rd-role="accent" fill="#BF4520">인간의 신뢰</text>
+  <text x="104" y="119" font-family="Pretendard" font-size="6.8" data-rd-role="accent" fill="#BF4520">신뢰 지연 구간</text>
+  <text x="120" y="136" font-family="Pretendard" font-size="7.2" data-rd-role="muted" fill="#4F5D75" text-anchor="middle">시간 (상대적 진행)</text>
+  <text x="0" y="0" font-family="Pretendard" font-size="7.2" data-rd-role="muted" fill="#4F5D75" text-anchor="middle" transform="translate(14 58) rotate(-90)">역량 · 신뢰 수준</text>
+</svg>

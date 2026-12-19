@@ -1,0 +1,60 @@
+@prefix rd: <https://example.org/ontology/report-design#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Academic A4 portrait layout (v0.10.0): continuous two-column body, full-width title/abstract/wide blocks.
+# Same layoutMode as document; the two-column flow comes from rd:bodyColumns, not from the file name.
+# Themes (assets/theme/*.ttl) supply only font-family and colors.
+
+rd:AcademicLayout a rd:Layout ;
+    rdfs:label "A4 Portrait Academic Two-Column Layout"@en , "A4 세로 학술 2단 레이아웃"@ko ;
+    rd:layoutMode "document" ;
+    rd:canvasKind "A4" ;
+    rd:orientation "portrait" ;
+    rd:marginTopMm "18"^^xsd:decimal ;
+    rd:marginRightMm "17"^^xsd:decimal ;
+    rd:marginBottomMm "16"^^xsd:decimal ;
+    rd:marginLeftMm "17"^^xsd:decimal ;
+    rd:headerMm "0"^^xsd:decimal ;
+    rd:footerMm "10"^^xsd:decimal ;
+
+    # Fixed document spacing (points)
+    rd:accentInset "8"^^xsd:decimal ;
+    rd:columnGap "12"^^xsd:decimal ;
+    rd:rowGap "8"^^xsd:decimal ;
+    rd:paragraphGap "5"^^xsd:decimal ;
+
+    # Academic profile (v0.10.0): only the title and the overview span the full width; the whole body is one continuous
+    # two-column flow (left column, right column, next page). Points unless noted. rd:bodyColumns 1|2 (absent = 1); a column
+    # narrower than bodyColumnMinWidth falls back to one column with a warning. overviewBodyGap = space between the overview
+    # and the first column. balanceLastColumns balances the columns of the LAST page only. honorExplicitPageBreaks false =
+    # `<!-- pagebreak -->` is ignored with a warning (natural flow). tableCellPadding* = compact table cells;
+    # chartLabelScale = default `label=NN%` of bar/dot charts (an explicit label=NN% on the block wins).
+    rd:bodyColumns "2"^^xsd:integer ;
+    rd:bodyColumnGap "18"^^xsd:decimal ;
+    rd:bodyColumnMinWidth "180"^^xsd:decimal ;
+    rd:overviewFullWidth "true"^^xsd:boolean ;
+    rd:overviewBodyGap "7"^^xsd:decimal ;
+    rd:balanceLastColumns "true"^^xsd:boolean ;
+    rd:honorExplicitPageBreaks "false"^^xsd:boolean ;
+    rd:tableCellPaddingX "3.5"^^xsd:decimal ;
+    rd:tableCellPaddingY "2.5"^^xsd:decimal ;
+    rd:chartLabelScale "0.88"^^xsd:decimal ;
+
+    # Display-math block (`$$` ... `$$`, v0.10.0), points. Optional: layouts without them use these defaults.
+    #   mathFontSize 8-72, mathSpaceBefore/After 0-72. Spacing collapses with neighbours' spacing (max, not sum).
+    rd:mathFontSize "15"^^xsd:decimal ;
+    rd:mathSpaceBefore "10"^^xsd:decimal ;
+    rd:mathSpaceAfter "10"^^xsd:decimal ;
+
+    # Fixed hierarchical heading typography (H1 > H2 > H3 > H4 > Body > Small)
+    rd:hasTypography
+        rd:DocH1 , rd:DocH2 , rd:DocH3 , rd:DocH4 , rd:DocBody , rd:DocSmall , rd:DocMetric .
+
+rd:DocH1     a rd:TypographyRole ; rd:role "h1"     ; rd:fontSize "20.5"^^xsd:decimal ; rd:leading "27"^^xsd:decimal   ; rd:spaceBefore "2"^^xsd:decimal ; rd:spaceAfter "5"^^xsd:decimal .
+rd:DocH2      a rd:TypographyRole ; rd:role "h2" ; rd:fontSize "13.5"^^xsd:decimal ; rd:leading "18"^^xsd:decimal ; rd:spaceBefore "8"^^xsd:decimal ; rd:spaceAfter "4"^^xsd:decimal .
+rd:DocH3      a rd:TypographyRole ; rd:role "h3" ; rd:fontSize "11.5"^^xsd:decimal ; rd:leading "15"^^xsd:decimal ; rd:spaceBefore "6"^^xsd:decimal ; rd:spaceAfter "3"^^xsd:decimal .
+rd:DocH4      a rd:TypographyRole ; rd:role "h4" ; rd:fontSize "10"^^xsd:decimal ; rd:leading "13.5"^^xsd:decimal ; rd:spaceBefore "4"^^xsd:decimal ; rd:spaceAfter "2"^^xsd:decimal .
+rd:DocBody    a rd:TypographyRole ; rd:role "body" ; rd:fontSize "9.5"^^xsd:decimal ; rd:leading "14"^^xsd:decimal ; rd:spaceBefore "0"^^xsd:decimal ; rd:spaceAfter "0"^^xsd:decimal .
+rd:DocSmall   a rd:TypographyRole ; rd:role "small" ; rd:fontSize "8.2"^^xsd:decimal ; rd:leading "11.2"^^xsd:decimal ; rd:spaceBefore "0"^^xsd:decimal ; rd:spaceAfter "0"^^xsd:decimal .
+rd:DocMetric a rd:TypographyRole ; rd:role "metric" ; rd:fontSize "18"^^xsd:decimal    ; rd:leading "22"^^xsd:decimal   ; rd:spaceBefore "3"^^xsd:decimal ; rd:spaceAfter "3"^^xsd:decimal .

@@ -296,6 +296,28 @@ unit: %
 
 When a chart and a table show the same numbers in one section, put the chart first and the table under it: the reader sees the shape, then checks exact values. Charts use only theme colors and never one color per category; if you need more than 3 stacked components, use a table. Example: `examples/sample-charts.md`.
 
+### 15c. `svgchart` (SVG Plot in the common panel, v0.10.0)
+
+````markdown
+```diagram svgchart label=88%
+eyebrow: TRUST CALIBRATION
+path: figures/trust-calibration.svg
+theme: inherit
+data_kind: conceptual
+caption: 실제 역량과 주관적 신뢰의 관계를 설명하기 위한 개념도.
+```
+````
+
+The panel (background, border, radius, padding 12/10/11pt, eyebrow, left-aligned caption) is the same code as every native diagram; the file holds the **Plot only** (axes, data, regions, labels — no card, title or caption of its own). The Plot is measured at the panel's real inner width (width − 2×12pt) and scaled uniformly, aspect ratio kept; it is never promoted to full width, and panel + caption stay together (next column / page when short). It stays vector (no raster fallback). A plain `![caption](x.svg)` image is unchanged and gets no panel.
+
+Fields: `eyebrow` (default `SVGCHART`), `path` (required; relative to the Markdown file, inside its folder; no absolute path, URL or `..` escape), `theme: inherit|preserve` (default inherit), `data_kind: conceptual|synthetic|measured` (appended to the caption as `[개념도 · 실측값 아님]`, `[가상 데이터]` or `[실측 · source (locator)]`), `source`, `source_locator` (both required for `measured`), `caption`. Fence options: `label=NN%` only (shadow, wrap, group and fill do not apply). `label=NN%` scales the **panel text** (eyebrow, caption); the Plot's own text scales with the Plot (viewBox ratio), so size its text for the column (~216pt inner width in Academic: 6.8–8.5pt works). Academic applies `rd:chartLabelScale` (88%) by default.
+
+Theme roles (`theme: inherit`): an element with `data-rd-role="<role>"` gets that role's colour for the paint it uses (fill, stroke; a text or shape without paint gets a fill). `data-rd-fill` / `data-rd-stroke` set one property. Roles: `primary`, `primary-tint`, `accent`, `accent-tint`, `ink`, `muted`, `soft`, `rule`, `paper`, `paper-2`, `white`, resolved from the theme tokens (`primaryColor`, `diagramAccent`, `diagramAccentTint`, `diagramInk`, `diagramMuted`, `diagramSoft`, `diagramRule`, `diagramPaper`…); `primary-tint` = primary blended 88% with white. Only declared roles are mapped (no string replacement); an unknown role is an error; gradients and CSS rules are not mapped. `theme: preserve` keeps the file's colours and drops the role attributes. Fonts become the theme's DS fonts in both modes. Do not tell series apart by colour alone (solid/dashed lines, markers, direct labels).
+
+Safety: a file over 512 KB, DOCTYPE/ENTITY, `<script>`, `<foreignObject>`, `<image>`, `<iframe>`, animation elements, event attributes, any `href` that is not `#id`, `url()` to a file or `@import` is an error. Characters with no glyph in the report fonts are warned.
+
+Data nature: say what the figure is. `conceptual` = no data (no invented numeric ticks); `synthetic` = example values; `measured` = reported values with their source and locator. A published ECE is shown as the bar chart it is, not rebuilt into a reliability curve. Reference fixtures: `examples/sample-chart-panel.md` with `examples/figures/` (calibration regions with y=x line, step + line with delay band and intervention marker, reliability diagram where above the diagonal means under-confidence). Native `quadrant` and `bar decimals: 2` are reused for the behaviour quadrant and the measured ECE. Native data DSLs for these three plots are not provided; draw the Plot as SVG.
+
 ### 16. `architecture` (current-state system map)
 
 Grouped zones, nodes and labeled orthogonal connectors, like a diagram-design architecture or IT current-state chart. Nodes sit on a grid (`열,행`, starting at `1,1`); zones span columns. Node text: A4 = a one-line title and up to 2 subtitle lines. On 16:9 (v0.9.3) a title that does not fit on one line wraps to 2 lines (after spaces, `·` or `,`) and a subtitle may take 3 lines; every box grows to the tallest text so nothing overlaps or is cut, text size is unchanged, and a diagram whose grown boxes exceed 350pt tall (text would drop below ~91%) is rejected with a clear error. A title needing 3 lines or a subtitle needing 4 is still rejected.

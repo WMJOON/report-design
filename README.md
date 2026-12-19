@@ -107,6 +107,23 @@ uv run --with reportlab --with pypdf --with rdflib python3 skills/report-design/
 - 같은 수치를 차트와 표로 함께 보일 때는 차트를 위에, 표를 아래에 둡니다.
 - 제목이 쪽 맨 아래에 혼자 남지 않도록, 제목은 항상 다음 내용과 함께 넘어갑니다.
 
+### 수식 블록 (v0.10.0)
+
+`$$`만 있는 줄로 열고 `$$`만 있는 줄로 닫으면 가운데 정렬된 벡터 수식이 됩니다(A4 문서·가로 문서). 외부 LaTeX는 쓰지 않고 matplotlib MathText로 그립니다. 수식을 쓰는 문서에만 matplotlib가 필요하며 `bash scripts/setup_venv.sh`가 설치합니다.
+
+```
+$$
+RAIR=\frac{36}{36+4}=90\%
+$$
+```
+
+- 지원: `+ - =`, `\times \div`, `\frac`, 첨자·거듭제곱, `\sum \prod`, `\alpha \sigma \mu \in \geq \leq`, `\mathrm{}`, `\log \exp`, `\left|x\right|`, `\qquad`, `90\%`.
+- 미지원: 문장 속 `$...$`(그대로 글자로 나옴), 한 줄 `$$x$$`, `\[...\]`, `align`·`\\`·`&`, 수식 번호·참조, 수식 안의 한글, `columns` 칸 안의 수식, 슬라이드.
+- 오류는 입력 파일과 여는 `$$`의 줄 번호를 알려 주고 PDF를 만들지 않습니다. 가용 폭보다 넓으면 줄여서 맞추되 8pt 아래로 내려가면 수식을 나누라고 안내합니다.
+- 크기·간격은 layout TTL의 `rd:mathFontSize`(기본 15, 8–72), `rd:mathSpaceBefore`·`rd:mathSpaceAfter`(기본 10, 0–72)로 바꿉니다.
+
+예시: [`sample-math.md`](skills/report-design/examples/sample-math.md), [`sample-math-edge.md`](skills/report-design/examples/sample-math-edge.md)
+
 ### 가로 문서와 표 옵션 (v0.4.0)
 
 - `--layout landscape`: A4 가로 문서입니다. 글자 크기와 제목 단계는 세로 문서와 같고, 칼럼이 많은 표에 맞습니다.
@@ -128,6 +145,25 @@ subtitle: 2099년 4분기 · 가상 데이터
 ---
 
 ---
+
+### Academic 2단 조판 (v0.10.0)
+
+`--layout academic` 은 제목 블록과 개요(`## 개요`/`## Overview`)만 전체 폭이고, 그 아래 본문 전체가 하나의 연속 2단 흐름(왼쪽 → 오른쪽 → 다음 쪽)이다. 본문 중간 전체 폭 띠·`flow: wide`·자동 승격·절 바뀜 쪽나눔은 없다. `<!-- flow: … -->` 는 진단만 하고 실행하지 않으며 `<!-- pagebreak -->` 는 `rd:honorExplicitPageBreaks true` 가 아니면 경고와 함께 무시한다. 수식·5행 이하 표·그림은 쪼개지 않고, 긴 표는 행 단위로 나누며 머리글을 반복한다. 마지막 쪽만 단 균형을 맞춘다. 토큰과 한계는 SKILL.md 의 "Academic two-column layout" 참고. 예: `skills/report-design/examples/sample-academic.md`, `skills/report-design/tests/fixtures/academic-layout.md`.
+
+
+### 벡터 차트를 공통 패널에 (v0.10.0)
+
+````markdown
+```diagram svgchart label=88%
+eyebrow: TRUST CALIBRATION
+path: figures/trust-calibration.svg
+theme: inherit
+data_kind: conceptual
+caption: 실제 역량과 주관적 신뢰의 관계를 설명하기 위한 개념도.
+```
+````
+
+SVG 파일에는 Plot(축·영역·선·라벨)만 담습니다. 배경·테두리·eyebrow·캡션은 bar·quadrant 같은 네이티브 다이어그램과 같은 코드가 그려서 모양이 같습니다. `theme: inherit` 이면 `data-rd-role="primary|accent|accent-tint|…"` 를 테마 색으로 바꾸고, `preserve` 는 파일의 색을 그대로 둡니다. `data_kind`(conceptual / synthetic / measured)는 캡션에 `[개념도 · 실측값 아님]` 처럼 붙고, measured 는 `source`·`source_locator` 가 필요합니다. 경로는 Markdown 파일 폴더 안만 허용하며, script·foreignObject·래스터 이미지·외부 참조는 오류입니다. 문법과 한계는 `skills/report-design/references/diagram-grammar.md` 15c, 예시는 `skills/report-design/examples/sample-chart-panel.md` 입니다.
 
 ## RESULT :: 자동 검증 도입 후 재작업이 절반으로 줄었습니다
 

@@ -24,6 +24,12 @@ rd:DocumentLandscapeLayout a rd:Layout ;
     rd:rowGap "8"^^xsd:decimal ;
     rd:paragraphGap "5"^^xsd:decimal ;
 
+    # Display-math block (`$$` ... `$$`, v0.10.0), points. Optional: layouts without them use these defaults.
+    #   mathFontSize 8-72, mathSpaceBefore/After 0-72. Spacing collapses with neighbours' spacing (max, not sum).
+    rd:mathFontSize "15"^^xsd:decimal ;
+    rd:mathSpaceBefore "10"^^xsd:decimal ;
+    rd:mathSpaceAfter "10"^^xsd:decimal ;
+
     # Fixed hierarchical heading typography (H1 > H2 > H3 > H4 > Body > Small)
     rd:hasTypography
         rd:DocLH1 , rd:DocLH2 , rd:DocLH3 , rd:DocLH4 , rd:DocLBody , rd:DocLSmall , rd:DocLMetric .

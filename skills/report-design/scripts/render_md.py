@@ -52,6 +52,8 @@ from reportlab.platypus import (
     TableStyle,
 )
 from ttl_loader import load_concepts, load_design_system
+import flow_columns as fc
+from math_block import PAGES_WITH_MATH, MathBlockError, build_math_flowable, collect_math_block, reject_inline_dollars
 from ratio_fit import FIT_PASSES, RatioFit
 from svg_diagrams import SvgOverflow, SvgWordOverflow, PROCESS_MIN_LANE_PAD, SVG_DIAGRAM_VARIANTS, build_svg_diagram
 
@@ -792,6 +794,7 @@ def parse_markdown(md_text, mode):
     """Parse Markdown (+ Obsidian callouts + DDS comments + diagram/metrics fences) into blocks."""
     meta, body = _parse_frontmatter(md_text)
     lines = body.splitlines()
+    line_offset = len(md_text.splitlines()) - len(lines)  # frontmatter lines, so math errors name the line in the file
     blocks = []
     i = 0
     pending_dds = None
@@ -820,6 +823,12 @@ def parse_markdown(md_text, mode):
         if re.match(r"^\s*<!--\s*pagebreak\s*-->\s*$", line, re.I):
             blocks.append({"kind": "pagebreak"})
             pending_dds = None
+            i += 1
+            continue
+
+        flow_mode = fc.parse_flow_marker(line, line_offset + i + 1)  # v0.10.0, before comments are dropped
+        if flow_mode:
+            blocks.append({"kind": "flow", "mode": flow_mode, "source_line": line_offset + i + 1})
             i += 1
             continue
 
@@ -901,6 +910,18 @@ def parse_markdown(md_text, mode):
                     blocks.append({"kind": "metrics", "items": metrics})
             else:
                 blocks.append({"kind": "code", "text": content})
+            pending_dds = None
+            continue
+
+        # Display math: a stand-alone `$$` line opens, the next stand-alone `$$` closes (v0.10.0).
+        if stripped.startswith("$$"):
+            if stripped != "$$":
+                reject_inline_dollars(stripped, line_offset + i + 1)
+            if mode == "slide":
+                raise MathBlockError("슬라이드(--layout slide)는 아직 수식 블록을 검증하지 않아 지원하지 않습니다. "
+                                     "A4 document 레이아웃에서 사용하세요.", line_offset + i + 1)
+            text, i, start = collect_math_block(lines, i, line_offset)
+            blocks.append({"kind": "math", "text": text, "source_line": start})
             pending_dds = None
             continue
 
@@ -1030,6 +1051,7 @@ def parse_markdown(md_text, mode):
                 or cur.startswith("#")
                 or cur.startswith(">")
                 or cur.startswith("```")
+                or cur.startswith("$$")
                 or re.fullmatch(r"---+", cur)
                 or re.match(r"^([-*]|\d+\.)\s+", cur)
                 or re.match(r"^<!--", cur)
@@ -1409,6 +1431,45 @@ def _snap_to_grid(widths, total_w, cells):
     return [(edges[k + 1] - edges[k]) * unit for k in range(n)]
 
 
+def _metric_col_widths(columns, rows, total_w, cell_font, head_font, size, pad_x):
+    """Academic tables (v0.10.0): column widths from measured text. Every column gets at least its widest unbreakable word
+    (long URLs/identifiers count by their first 12 characters, they may break); spare width goes to the columns whose full
+    one-line text is longest, so numeric/short columns stay tight and descriptive columns wrap."""
+    n = len(columns)
+    mn, pref = [], []
+    for c in range(n):
+        cells = [(columns[c], head_font)] + [(re.sub(r"[*`_]|\[([^\]]*)\]\([^)]*\)", r"\1", r[c]), cell_font) for r in rows]
+        lo = hi = 0.0
+        for text, font in cells:
+            whole = pdfmetrics.stringWidth(text, font, size)
+            atoms = [a for a in re.split(r"\s+", text) if a] or [""]
+            widest = max(pdfmetrics.stringWidth(a[:12] if len(a) > 18 else a, font, size) for a in atoms)
+            lo, hi = max(lo, widest), max(hi, whole)
+        mn.append(lo + 2 * pad_x + 1.0)
+        pref.append(max(hi, lo) + 2 * pad_x + 1.0)
+    if sum(mn) >= total_w:  # cannot honour every minimum: share the width by the minima
+        return [total_w * m / sum(mn) for m in mn]
+    if sum(pref) <= total_w:  # everything fits on one line: spare width follows the preferred widths
+        extra = total_w - sum(pref)
+        return [p + extra * p / sum(pref) for p in pref]
+    widths = list(mn)  # water-filling: short columns reach their one-line width first, the rest share what is left
+    room = total_w - sum(mn)
+    open_cols = sorted((c for c in range(n) if pref[c] > widths[c] + 1e-9), key=lambda c: pref[c] - widths[c])
+    while open_cols and room > 1e-9:
+        share = room / len(open_cols)
+        c = open_cols[0]
+        need = pref[c] - widths[c]
+        if need <= share:
+            widths[c] += need
+            room -= need
+            open_cols.pop(0)
+        else:
+            for c in open_cols:
+                widths[c] += share
+            room = 0.0
+    return widths
+
+
 def _smart_col_widths(columns, rows, total_w):
     def _visual_len(s):
         return sum(1.7 if ord(ch) > 127 else 1.0 for ch in s)
@@ -1544,6 +1605,61 @@ def _glue_headings(story, glue_figures=False, width=None, page_h=None):
                         group.extend(extra)
                         i = j + 1
         out.append(KeepTogether(group))
+    return out
+
+
+_DATA_KIND_NOTE = {"conceptual": "개념도 · 실측값 아님", "synthetic": "가상 데이터"}
+
+
+def _svgchart_caption(data):
+    """Caption + data nature (v0.10.0): conceptual / synthetic / measured with its source, so a figure never reads as data it is not."""
+    kind = data.get("data_kind")
+    if not kind:
+        return data.get("caption")
+    if kind == "measured":
+        note = f"실측 · {data['source']} ({data['source_locator']})"
+    else:
+        note = _DATA_KIND_NOTE[kind]
+        if data.get("source"):
+            note += f" · {data['source']}"
+    cap = data.get("caption")
+    return f"{cap} [{note}]" if cap else f"[{note}]"
+
+
+def _prepare_svgchart(ddata, tokens, base_dir):
+    """Load the Plot of a ```diagram svgchart``` block: safe read, role mapping per `theme:`, vector drawing, glyph check."""
+    import svg_chart
+    src = svg_chart.resolve_asset(ddata["path"], base_dir)
+    text = svg_chart.prepare_svg(src, ddata.get("theme", "inherit"), tokens)
+    drawing = _svg_text_drawing(text)
+    from reportlab.graphics import shapes
+    chars = set()
+
+    def walk(node):
+        for ch in getattr(node, "contents", None) or []:
+            if isinstance(ch, shapes.String):
+                chars.update(ch.text)
+            walk(ch)
+    walk(drawing)
+    miss = fc.missing_glyphs("".join(sorted(chars)))
+    for font, lost in miss.items():
+        print(f"diagram(svgchart): {src.name}: font {font} has no glyph for {len(lost)} character(s): {''.join(lost)[:20]}",
+              file=sys.stderr)
+    sizes = []
+
+    def sizes_of(node):
+        for ch in getattr(node, "contents", None) or []:
+            if isinstance(ch, shapes.String) and ch.text.strip():
+                sizes.append(ch.fontSize)
+            sizes_of(ch)
+    sizes_of(drawing)
+    vb = re.search(r'viewBox\s*=\s*"\s*[-\d.]+[ ,]+[-\d.]+[ ,]+([\d.]+)', text)
+    wm = re.search(r'<svg[^>]*\swidth\s*=\s*"([\d.]+)(?:px)?"', text)
+    units = float(vb.group(1)) if vb else (float(wm.group(1)) if wm else None)
+    out = dict(ddata, _drawing=drawing, _min_font=min(sizes) if sizes else None, _units_w=units)
+    cap = _svgchart_caption(ddata)
+    if cap:
+        out["caption"] = cap
     return out
 
 
@@ -1982,6 +2098,8 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
 
     def _build_cell(cell_md, cell_w, boxed=False, pad=12.0, top_rule=None, bare=False, fig_h=None, frame_none=False):
         _, cblocks = parse_markdown(cell_md, mode)
+        if any(b["kind"] == "math" for b in cblocks):  # v0.10.0: only top-level blocks carry file line numbers and full width
+            raise MathBlockError("`columns`/`grid` 셀 안의 수식 블록은 지원하지 않습니다(미검증). 셀 밖 독립 `$$` 블록으로 쓰세요.")
         inner_w = cell_w - (2 * pad if boxed else 0.0)
         raw_flows = blocks_to_flowables({}, cblocks, tokens, style, inner_w, frame_height, mode, base_dir=base_dir,
                                         bare_diagrams=bare, fig_max_h=fig_h, frame_none=frame_none)
@@ -2005,6 +2123,8 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
     slide_header_h = 0.0
     for blk in blocks:
         kind = blk["kind"]
+        if kind == "flow":  # layout hint, consumed by the academic band planner
+            continue
         # Lead: the paragraph directly under a slide headline.
         is_lead = presentation and kind == "paragraph" and prev is not None and prev["kind"] == "heading" and prev["level"] in {1, 2}
         prev = blk
@@ -2148,20 +2268,30 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             else:
                 header = [Paragraph(table_cell_md(v), style["table_header"]) for v in blk["columns"]]
                 rows = [[Paragraph(table_cell_md(v, c["primary"]), style["small"]) for v in r] for r in blk["rows"]]
-            col_ws = blk.get("col_widths") or _smart_col_widths(blk["columns"], blk["rows"], content_width)
+            if blk.get("col_widths"):
+                col_ws = blk["col_widths"]
+            elif tokens.get("body", {}).get("table_pad_x") is not None:  # Academic compact table: widths from measured text
+                col_ws = _metric_col_widths(blk["columns"], blk["rows"], content_width, "DS-Regular", "DS-Bold",
+                                            style["small"].fontSize, tokens["body"]["table_pad_x"])
+            else:
+                col_ws = _smart_col_widths(blk["columns"], blk["rows"], content_width)
             col_ws = _snap_to_grid(col_ws, content_width, TABLE_GRID)
             tbl = Table([header] + rows, colWidths=col_ws, repeatRows=1)
+            bt = tokens.get("body", {})  # rd:tableCellPaddingX/Y (Academic compact table); None keeps the 6/5pt cells
+            pad_x = bt.get("table_pad_x") if bt.get("table_pad_x") is not None else 6
+            pad_y = bt.get("table_pad_y") if bt.get("table_pad_y") is not None else 5
             spans = _leading_blank_spans(blk["rows"]) if TABLE_MERGE else []
             tbl.setStyle(TableStyle(spans + [
                 ("BACKGROUND", (0, 0), (-1, 0), _hex(c["primary"])),
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [_hex(c["white"]), _hex(c["surface"])]),
                 ("GRID", (0, 0), (-1, -1), tokens["border_width"], _hex(c["border"])),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                ("TOPPADDING", (0, 0), (-1, -1), 5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ("LEFTPADDING", (0, 0), (-1, -1), pad_x),
+                ("RIGHTPADDING", (0, 0), (-1, -1), pad_x),
+                ("TOPPADDING", (0, 0), (-1, -1), pad_y),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), pad_y),
             ]))
+            tbl._rd_nosplit = len(rows) + 1 <= 5  # a short table stays whole when it fits a column (flow_columns.fill)
             if spans:
                 # paint each merged cell with its first row's stripe so zebra bands don't cut through it
                 stripes = [_hex(c["white"]), _hex(c["surface"])]
@@ -2229,6 +2359,11 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
 
         if kind == "diagram":
             ddata = blk["data"]
+            cls = tokens.get("body", {}).get("chart_label_scale")  # rd:chartLabelScale: default label=NN% of bar/dot charts
+            if cls and ddata.get("variant") in ("bar", "dot", "svgchart") and "label_scale" not in ddata:
+                ddata = dict(ddata, label_scale=cls)
+            if ddata.get("variant") == "svgchart":
+                ddata = _prepare_svgchart(ddata, tokens, base_dir)
             items = []
             if ddata.get("title"):
                 sub_key = "subhead" if presentation else "h3"
@@ -2525,6 +2660,19 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
             story.append(Spacer(1, gap))
             continue
 
+        if kind == "math":
+            # The formula owns its margins (rd:mathSpaceBefore/After as Flowable spacing, collapsed by the frame with the
+            # neighbours'), so the gap spacer the previous block left behind is dropped instead of doubling the margin.
+            while story and isinstance(story[-1], Spacer) and not getattr(story[-1], "_rd_heading", False):
+                story.pop()
+            if story and getattr(story[-1], "_rd_para", False) and isinstance(story[-1], Paragraph):
+                story[-1].keepWithNext = True  # the lead-in sentence never ends a page without its formula
+            flow, shrink = build_math_flowable(blk, tokens["math"], c["text"], content_width, frame_height)
+            if shrink < 1.0:
+                print(f"math: line {blk.get('source_line')} scaled to {shrink:.0%} to fit the width (v0.10.0)", file=sys.stderr)
+            story.append(flow)
+            continue
+
         if kind == "code":
             tbl = Table([[Paragraph(escape(blk["text"]).replace("\n", "<br/>"), style["small"])]], colWidths=[content_width])
             tbl.setStyle(TableStyle([
@@ -2814,7 +2962,48 @@ def _fit_slides(story, content_width, frame_height):
     return out
 
 
+def _academic_story(meta, blocks, tokens, style, content_width, col_width, frame_height, base_dir, page_bottom, left, chrome, page_size):
+    """v0.10.0: title + overview at full width, the whole body in one continuous two-column flow (source order, natural page
+    flow). Flowables are built at their real width; the planner measures, fills, balances the last page and emits frames."""
+    body = tokens["body"]
+    fc.SPLIT_FIX["on"] = True  # keep the spaces of a CJK paragraph split across columns (see flow_columns)
+    overview, body_blocks = ([], [b for b in blocks if b["kind"] != "flow"])
+    if body["overview_full_width"]:
+        overview, body_blocks = fc.split_overview(blocks)
+    bands, ignored = fc.body_bands(body_blocks, body["honor_page_breaks"])
+    if ignored:
+        print(f"academic: {ignored} `<!-- pagebreak -->` ignored (natural column flow; rd:honorExplicitPageBreaks is false)", file=sys.stderr)
+    planner = fc.PagePlanner(content_width, col_width, body["column_gap"], body["overview_gap"], frame_height, body["balance_last"])
+    header = blocks_to_flowables(meta, overview, tokens, style, content_width, frame_height, "document", base_dir=base_dir)
+    header = _glue_headings(header, glue_figures=True, width=content_width, page_h=frame_height)
+    planner.add_wide(fc.wide_band(header))
+    last_cols = max((i for i, (k, _) in enumerate(bands) if k == "cols"), default=None)
+    for i, (kind, bl) in enumerate(bands):
+        if kind == "break":
+            planner.page_break()
+            continue
+        flows = blocks_to_flowables({}, bl, tokens, style, col_width, frame_height, "document", base_dir=base_dir)
+        planner.add_cols(fc.column_flows(flows), final=(i == last_cols))
+    ACADEMIC_REPORT.clear()
+    ACADEMIC_REPORT.update(planner.report())
+    r = ACADEMIC_REPORT
+    last = f"; last page columns {r['last_columns'][0]:.1f}/{r['last_columns'][1]:.1f}pt (diff {r['last_diff']:.1f}pt, {r['balance']})" if r["last_columns"] else ""
+    print(f"academic: {r['page_count']} page(s) planned{last}", file=sys.stderr)
+    return planner.emit(left, page_bottom, chrome, page_size)
+
+
+ACADEMIC_REPORT = {}  # last Academic layout diagnostics (pages, per-column used heights, balance result)
+
+
 def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir, expect_pages=None, export_png_dir=None, png_dpi=144):
+    try:
+        return _render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir, expect_pages, export_png_dir, png_dpi)
+    except MathBlockError as exc:  # v0.10.0: name the input file and the block's start line
+        raise exc.with_source(md_path) from None
+
+
+def _render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir, expect_pages=None, export_png_dir=None, png_dpi=144):
+    PAGES_WITH_MATH.clear()
     tokens, layout = load_design_system(layout_spec, theme_spec)
     mode = layout["mode"]
     presentation = mode == "slide"
@@ -2863,6 +3052,7 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
         bottom + reg["footer"] * mm,
         content_width,
         frame_height,
+        id="body",  # BalancedColumns switches frames by id and must restore this one
         leftPadding=0,
         rightPadding=0,
         topPadding=0,
@@ -2904,11 +3094,32 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
         tokens["_scale_groups"] = {"phase": "measure", "fits": {}}
         blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=md_path.parent)
         tokens["_scale_groups"]["phase"] = "apply"
-    story = blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=md_path.parent)
+    body_cols = tokens["body"]["columns"] if not presentation else 1
+    col_width = (content_width - tokens["body"]["column_gap"]) / 2.0
+    if body_cols == 2 and col_width < tokens["body"]["column_min_width"]:
+        print(f"academic: column width {col_width:.0f}pt < rd:bodyColumnMinWidth {tokens['body']['column_min_width']:.0f}pt; "
+              "rendering one column", file=sys.stderr)
+        body_cols = 1
+    flow_marks = [b["source_line"] for b in blocks if b["kind"] == "flow"]
+    fc.warn_flow_markers(flow_marks)  # v0.10.0: no mid-body full-width band in any layout; the marker is only diagnosed
+    if body_cols == 2:
+        gaps = fc.missing_glyphs(re.sub(r"\$\$.*?\$\$", "", md_text, flags=re.S))  # formulas are drawn by MathText, not by these fonts
+        for fname, chars in gaps.items():
+            print(f"academic: font {fname} has no glyph for {len(chars)} character(s): {''.join(chars[:30])}", file=sys.stderr)
+        if section_break == "fit":
+            print("academic: --section-break fit is not applied between columns (h2/h3 page breaks still are)", file=sys.stderr)
+        story, academic_templates = _academic_story(meta, blocks, tokens, style, content_width, col_width, frame_height, md_path.parent,
+                                                    bottom + reg["footer"] * mm, left, chrome, page_size)
+        doc.pageTemplates[:] = academic_templates  # one template per planned page (frames = bands)
+    else:
+        story = blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height, mode, base_dir=md_path.parent)
     if presentation:
         _expand_slides_to_fill(story, content_width, frame_height, tokens["growth"]["text_card"])
         _fill_slides(story, content_width, frame_height)
         story = _fit_slides(story, content_width, frame_height)
+    elif body_cols == 2:
+        while story and isinstance(story[-1], Spacer):
+            story.pop()
     else:
         story = _keep_sections(_glue_headings(story, glue_figures=not presentation, width=content_width, page_h=frame.height - frame.topPadding - frame.bottomPadding), frame.height - frame.topPadding - frame.bottomPadding)
         while story and isinstance(story[-1], Spacer):  # v0.9.11: a trailing gap that misses the last page opened a blank one
@@ -2925,7 +3136,7 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
             if t:
                 txt = txt.replace(t, "")
         txt = re.sub(r"[|\s\d]", "", txt)
-        if not txt and not pg.get("/Resources", {}).get("/XObject"):
+        if not txt and i not in PAGES_WITH_MATH and not pg.get("/Resources", {}).get("/XObject"):
             orphans.append(i)
     if orphans and not ALLOW_BLANK_PAGES:
         output_path.unlink(missing_ok=True)

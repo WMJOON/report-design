@@ -2,3 +2,4 @@ reportlab>=4.0
 pypdf>=4.0
 rdflib>=7.0
 svglib>=1.5
+matplotlib>=3.10.8,<4

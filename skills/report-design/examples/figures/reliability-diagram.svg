@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 216 150" width="216" height="150">
+  <polygon points="34,108 34,10 132,10" data-rd-role="primary-tint" fill="#E8EDF3"/>
+  <polygon points="34,108 132,10 132,108" data-rd-role="accent-tint" fill="#FBF0EC"/>
+  <line x1="34" y1="108" x2="34" y2="8" data-rd-role="ink" stroke="#2D3142" stroke-width="1"/>
+  <line x1="34" y1="108" x2="206" y2="108" data-rd-role="ink" stroke="#2D3142" stroke-width="1"/>
+  <polygon points="34,4 31,10 37,10" data-rd-role="ink" fill="#2D3142"/>
+  <polygon points="211,108 205,105 205,111" data-rd-role="ink" fill="#2D3142"/>
+  <line x1="34" y1="108" x2="132" y2="10" data-rd-role="muted" stroke="#4F5D75" stroke-width="1.2" stroke-dasharray="3 2.5"/>
+  <polyline points="48,96 66,84 84,72 102,60 120,44" data-rd-role="accent" fill="none" stroke="#BF4520" stroke-width="1.6"/>
+  <circle cx="48" cy="96" r="2.4" data-rd-role="accent" fill="#BF4520"/><circle cx="66" cy="84" r="2.4" data-rd-role="accent" fill="#BF4520"/>
+  <circle cx="84" cy="72" r="2.4" data-rd-role="accent" fill="#BF4520"/><circle cx="102" cy="60" r="2.4" data-rd-role="accent" fill="#BF4520"/>
+  <circle cx="120" cy="44" r="2.4" data-rd-role="accent" fill="#BF4520"/>
+  <text x="38" y="24" font-family="Pretendard" font-size="7.5" font-weight="700" data-rd-role="primary" fill="#17365D">과소 확신</text>
+  <text x="38" y="33" font-family="Pretendard" font-size="6.5" data-rd-role="muted" fill="#4F5D75">실제 정확도가 더 높음</text>
+  <text x="84" y="104" font-family="Pretendard" font-size="7.5" font-weight="700" data-rd-role="accent" fill="#BF4520">과잉 확신</text>
+  <text x="140" y="42" font-family="Pretendard" font-size="6.8" data-rd-role="muted" fill="#4F5D75">y = x 완전 보정</text>
+  <text x="140" y="52" font-family="Pretendard" font-size="6.8" data-rd-role="accent" fill="#BF4520">● 구간별 정확도 (예시)</text>
+  <text x="34" y="119" font-family="Pretendard" font-size="6.8" data-rd-role="muted" fill="#4F5D75" text-anchor="middle">0</text>
+  <text x="132" y="119" font-family="Pretendard" font-size="6.8" data-rd-role="muted" fill="#4F5D75" text-anchor="middle">1</text>
+  <text x="29" y="111" font-family="Pretendard" font-size="6.8" data-rd-role="muted" fill="#4F5D75" text-anchor="end">0</text>
+  <text x="29" y="13" font-family="Pretendard" font-size="6.8" data-rd-role="muted" fill="#4F5D75" text-anchor="end">1</text>
+  <text x="83" y="133" font-family="Pretendard" font-size="7.2" data-rd-role="muted" fill="#4F5D75" text-anchor="middle">모델의 확신 (예측 확률)</text>
+  <text x="0" y="0" font-family="Pretendard" font-size="7.2" data-rd-role="muted" fill="#4F5D75" text-anchor="middle" transform="translate(12 58) rotate(-90)">실제 정확도</text>
+</svg>

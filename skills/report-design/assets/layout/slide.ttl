@@ -4,6 +4,7 @@
 
 # Fixed 16:9 Slide layout & headline-driven slide typography.
 # Every slide requires a top headline (CoverTitle on slide 1, SlideHeadline on slides 2+).
+# Display-math blocks (`$$`) are not supported on slides (unverified): no rd:math* properties here; the parser rejects `$$` with a clear error.
 
 rd:SlideLayout a rd:Layout ;
     rdfs:label "16:9 Widescreen Slide Layout"@en , "16:9 와이드스크린 슬라이드 레이아웃"@ko ;

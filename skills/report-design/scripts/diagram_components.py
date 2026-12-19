@@ -570,7 +570,7 @@ def _draw_stack(canvas, measured, x, top_y, gap):
 # 8-key theme palette only, accent budget of 2, A4 and 16:9 limits.
 
 EXTENDED_DIAGRAM_VARIANTS = {"timeline", "gantt", "quadrant", "compare", "tree", "funnel", "pyramid", "venn",
-                             "bar", "dot", "line"}
+                             "bar", "dot", "line", "svgchart"}
 DIAGRAM_VARIANTS = DIAGRAM_VARIANTS | EXTENDED_DIAGRAM_VARIANTS
 
 DIAGRAM_LIMITS["document"].update({
@@ -619,6 +619,7 @@ _EXT_KV = {
     "bar": {"series", "unit", "decimals", "total"},
     "dot": {"series", "unit", "decimals"},
     "line": {"series", "unit", "decimals"},
+    "svgchart": {"path", "theme", "data_kind", "source", "source_locator"},
 }
 
 
@@ -675,6 +676,12 @@ def parse_extended_diagram(variant, body_text):
 
     def base(acc):
         return {"accent": True} if acc else {}
+
+    if variant == "svgchart":
+        if items:
+            raise ValueError(f"{path}: svgchart takes key: value lines only (eyebrow, path, theme, data_kind, source, "
+                             f"source_locator, caption), not list items")
+        return data
 
     if variant == "timeline":
         ms = []
@@ -831,6 +838,7 @@ def _validate_extended(data, limits, path):
         "bar": ({"items", "decimals"}, {"series", "unit", "total"}),
         "dot": ({"items", "decimals", "series"}, {"unit"}),
         "line": ({"items", "decimals"}, {"series", "unit"}),
+        "svgchart": ({"path"}, {"theme", "data_kind", "source", "source_locator"}),
     }
     req_v, opt_v = variant_fields[variant]
     allowed = {"type", "width", "variant", "eyebrow", "title", "level", "caption"} | req_v | opt_v
@@ -841,6 +849,19 @@ def _validate_extended(data, limits, path):
     if missing:
         raise ValueError(f"{path}: missing required fields for diagram/{variant}: {', '.join(sorted(missing))}")
     L = limits
+
+    if variant == "svgchart":
+        from svg_chart import THEMES, DATA_KINDS
+        _require_str(data, "path", 200, path)
+        for key, allowed_vals in (("theme", THEMES), ("data_kind", DATA_KINDS)):
+            if key in data and data[key] not in allowed_vals:
+                raise ValueError(f"{path}.{key}: '{data[key]}' is not supported; use one of {', '.join(allowed_vals)}")
+        _require_str(data, "source", 160, path, required=False)
+        _require_str(data, "source_locator", 200, path, required=False)
+        if data.get("data_kind") == "measured" and not (data.get("source") and data.get("source_locator")):
+            raise ValueError(f"{path}: data_kind: measured needs source and source_locator (a checkable table / figure / DOI / URL); "
+                             f"use conceptual or synthetic when there is no measured source")
+        return
 
     if variant == "timeline":
         ms = data["milestones"]
@@ -1173,6 +1194,10 @@ class DiagramFlowable(Flowable):
         # text re-layout gives (a tree is mostly fixed gaps), and it still spans the whole width. A wider layout is never
         # taller, so the first ratio fits; up to FIT_PASSES - 1 more ratio steps take back the room a shorter wider layout
         # left. No text below 4.0pt: past that floor the rest is left to the caller (slide shrink).
+        if variant == "svgchart" and self.fit_h is not None and self.nat_h > self.fit_h + 0.5:
+            # a Plot grows taller as it gets wider, so the wider-layout height fit cannot help it
+            raise ValueError(f"diagram(svgchart): the panel needs {self.nat_h:.0f}pt but at most {self.fit_h:.0f}pt fit; "
+                             f"make the Plot shorter (its height scales with the {avail_width:.0f}pt panel width)")
         f, steps = 1.0, []
         self.at_floor = False
         if self.fit_h is not None and self.nat_h > self.fit_h + 0.5:
@@ -1950,6 +1975,36 @@ class DiagramFlowable(Flowable):
             new_h, new_detail = self._measure_venn(inner_w, r=r_new)
             return new_detail, max(0.0, new_h - detail["total_h"])
         return detail, 0.0
+
+    # ── svgchart: an SVG Plot inside the common panel (v0.10.0) ──────────────
+
+    def _measure_svgchart(self, inner_w):
+        """The Plot is measured at the panel's real inner width (no second deduction): scale = inner_w / drawing width,
+        aspect ratio kept. The Plot's own text scales with it (viewBox scale); label=NN% applies to the panel text."""
+        drawing = self.data.get("_drawing")
+        if drawing is None:
+            raise ValueError("diagram(svgchart): the SVG Plot was not loaded (path is resolved while building the page)")
+        units = self.data.get("_units_w") or drawing.width / 0.75  # SVG user units across the Plot (svglib: px -> 0.75pt)
+        drawn_w = inner_w
+        if self.presentation:  # a 16:9 panel is wide: do not blow a column-sized Plot up past 1.5 x its own size
+            drawn_w = min(inner_w, 1.5 * units)
+        scale = drawn_w / drawing.width
+        smallest = self.data.get("_min_font")
+        if smallest and smallest * drawn_w / units < LABEL_MIN_PT:
+            raise ValueError(
+                f"diagram(svgchart): the Plot's smallest text ({smallest:g} units) is drawn at {smallest * drawn_w / units:.1f}pt "
+                f"in a {drawn_w:.0f}pt-wide Plot, below the {LABEL_MIN_PT:.1f}pt floor. Draw the SVG about {inner_w:.0f} units wide "
+                f"(viewBox width) with text of 6.5-9 units")
+        return drawing.height * scale, {"drawing": drawing, "scale": scale, "h": drawing.height * scale,
+                                        "dx": (inner_w - drawn_w) / 2.0}
+
+    def _draw_svgchart(self, canvas, x0, body_top, detail):
+        from reportlab.graphics import renderPDF
+        canvas.saveState()
+        canvas.translate(x0 + detail["dx"], body_top - detail["h"])
+        canvas.scale(detail["scale"], detail["scale"])
+        renderPDF.draw(detail["drawing"], canvas, 0, 0)
+        canvas.restoreState()
 
     # ── Variant 6: timeline ─────────────────────────────────────────────────
 

@@ -121,6 +121,8 @@ def resolve_layout_path(spec):
         return ASSETS_DIR / "layout" / "document-landscape.ttl"
     if s in {"slide", "slides", "presentation"}:
         return ASSETS_DIR / "layout" / "slide.ttl"
+    if s in {"academic", "paper"}:
+        return ASSETS_DIR / "layout" / "academic.ttl"
     p = Path(s)
     if p.exists():
         return p
@@ -176,6 +178,38 @@ def load_layout(layout_spec):
                          f"{grid['columns']} columns, gap {grid['gap_px']}px)")
     grid["column_px"] = (grid_w - (grid["columns"] - 1) * grid["gap_px"]) / grid["columns"]
 
+    # v0.10.0 continuous body columns (document mode). Absent = one column, so layouts written before this load unchanged.
+    # Separate from rd:columnGap / rd:gridColumns, which belong to `columns N` fences and the slide grid.
+    ncols = _opt_float(g, lo, RD.bodyColumns, "bodyColumns", 1.0, 1.0, 2.0)
+    if ncols != int(ncols):
+        raise ValueError(f"{path}: rd:bodyColumns must be 1 or 2 (got {ncols})")
+    min_w = _opt_float(g, lo, RD.bodyColumnMinWidth, "bodyColumnMinWidth", 180.0, 0.0, 600.0)
+    if min_w <= 0:
+        raise ValueError(f"{path}: rd:bodyColumnMinWidth must be positive (got {min_w})")
+    body = {
+        "columns": int(ncols),
+        "column_gap": _opt_float(g, lo, RD.bodyColumnGap, "bodyColumnGap", 18.0, 0.0, 72.0),
+        "column_min_width": min_w,
+        "overview_full_width": _opt_bool(g, lo, RD.overviewFullWidth, "overviewFullWidth", True),
+        "overview_gap": _opt_float(g, lo, RD.overviewBodyGap, "overviewBodyGap", 7.0, 0.0, 72.0),
+        "balance_last": _opt_bool(g, lo, RD.balanceLastColumns, "balanceLastColumns", True),
+        "honor_page_breaks": _opt_bool(g, lo, RD.honorExplicitPageBreaks, "honorExplicitPageBreaks", False),
+    }
+    # v0.10.0 compact tables / chart label scale: None = keep the renderer's own values (layouts written before load unchanged).
+    for key, pred, name, lo_, hi_ in (("table_pad_x", RD.tableCellPaddingX, "tableCellPaddingX", 0.0, 24.0),
+                                      ("table_pad_y", RD.tableCellPaddingY, "tableCellPaddingY", 0.0, 24.0),
+                                      ("chart_label_scale", RD.chartLabelScale, "chartLabelScale", 0.5, 1.0)):
+        body[key] = _opt_float(g, lo, pred, name, 0.0, lo_, hi_) if (lo, pred, None) in g else None
+    if body["chart_label_scale"] is not None and body["chart_label_scale"] <= 0:
+        raise ValueError(f"{path}: rd:chartLabelScale must be a positive scale (got {body['chart_label_scale']})")
+
+    # v0.10.0 display-math block tokens (pt). Optional, so layouts written before math support load unchanged.
+    math = {
+        "font_size": _opt_float(g, lo, RD.mathFontSize, "mathFontSize", 15.0, 8.0, 72.0),
+        "space_before": _opt_float(g, lo, RD.mathSpaceBefore, "mathSpaceBefore", 10.0, 0.0, 72.0),
+        "space_after": _opt_float(g, lo, RD.mathSpaceAfter, "mathSpaceAfter", 10.0, 0.0, 72.0),
+    }
+
     typography = {}
     for tnode in g.objects(lo, RD.hasTypography):
         role = _one_str(g, tnode, RD.role, "rd:role")
@@ -218,6 +252,8 @@ def load_layout(layout_spec):
         "growth": growth,
         "fill_height": _opt_bool(g, lo, RD.diagramFillHeight, "diagramFillHeight", False),
         "grid": grid,
+        "math": math,
+        "body": body,
         "typography": typography,
     }
 
@@ -289,6 +325,8 @@ def load_design_system(layout_spec="document", theme_spec="editorial"):
         "growth": layout["growth"],
         "fill_height": layout.get("fill_height", False),  # v0.9.11 fill=height default (rd:diagramFillHeight)
         "grid": layout["grid"],
+        "body": layout["body"],  # v0.10.0 rd:bodyColumns / bodyColumnGap / bodyColumnMinWidth / overviewBodyGap / balanceLastColumns / honorExplicitPageBreaks / table padding / chartLabelScale
+        "math": layout["math"],  # v0.10.0 rd:mathFontSize / rd:mathSpaceBefore / rd:mathSpaceAfter
         "border_width": 0.5,
         "footer": theme["footer"],
     }

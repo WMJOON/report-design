@@ -132,3 +132,13 @@ Layout notes: funnel/pyramid descriptions sit in a right-hand column with leader
 **Four cells (v0.9.11).** `columns 4` uses the same widths, gaps, options and height equalizing as 2 and 3. A cell is about 192pt wide on 16:9 and 113pt on A4, and a figure in it shrinks by the ratio fit down to the 4pt text floor; past that the render stops and names the cell width (`does not fit its 192pt …`, `Use a wider cell`). On 16:9, `bar`, `gantt`, `timeline`, `cycle`, `layers`, `quadrant`, `compare` and short-label `line`/`dot` read well; `steps`, `tree`, `pipeline` and `boundary` reach the floor; `architecture`, `schema`, `process`, `matrix`, `venn`, `funnel` and `pyramid` need a wider cell. On A4 keep four cells to text cards and small charts (`gantt`, `timeline`, `cycle`, `layers`, short `bar`), and put four figures side by side on 16:9, or use `columns 2` twice. Example: `examples/sample-columns4.md`.
 
 A five-branch `tree` with three children each wants the right cell at 6 columns or more (`4/6`, `3/7`); at `5/5` labels wrap inside their boxes and the slide is scaled down.
+
+
+## Display math `$$ ... $$` (v0.10.0)
+
+A line that is only `$$` opens a formula; the next line that is only `$$` closes it (A4 `document` and `landscape`; slides reject it). Multi-line sources are joined with a space and handed to MathText as is, so `|x|`, `x_i`, `\%` never meet the table or inline-emphasis parser. Supported: `+ - =`, `\times \div`, `\frac`, `_`/`^`, `\sum \prod`, `\alpha \sigma \mu \in \geq \leq`, `\mathrm{}`, `\log \exp`, `\left|x\right|`, `\qquad`, `\%`. Unsupported: inline `$...$` (kept as text), one-line `$$x$$` (error), `\[...\]`, `align`, `\\`, `&`, numbering/references, non-ASCII (Hangul) inside a formula, formulas in `columns`/`grid` cells. Errors name `file:line` of the opening `$$`. Tokens: `rd:mathFontSize` (8–72, default 15), `rd:mathSpaceBefore`/`rd:mathSpaceAfter` (0–72, default 10) in the layout TTL. See SKILL.md "Display math".
+
+## Academic two-column `--layout academic` (v0.10.0)
+
+Title block and overview (`## 개요` / `## Overview`, or the paragraphs before the first heading) span the full width; everything after is one continuous two-column flow (left → right → next page). No mid-body full-width band: `<!-- flow: … -->` markers are ignored with a diagnostic, `<!-- pagebreak -->` is ignored unless `rd:honorExplicitPageBreaks true`. Formulas, short tables (≤5 rows) and figures stay whole; long tables split by row with a repeated header; an over-wide formula is an error (split it by hand). Only the last page's columns are balanced. Tokens and limits: SKILL.md "Academic two-column layout".
+

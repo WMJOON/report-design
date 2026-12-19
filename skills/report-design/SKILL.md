@@ -60,6 +60,43 @@ Take a Markdown (`.md`) file as the source of truth — whether a plain Obsidian
    `--layout` and `--theme` accept shorthand names (`document`/`landscape`/`slide`, `editorial`/`corporate`) or explicit `.ttl` paths. Pass `--font-dir /path/to/fonts` when `NotoSansKR-{Regular,SemiBold,Bold}.ttf` are outside `~/Library/Fonts`. Pass `--expect-pages N` to enforce exact page/slide count.
 4. **Visual verification (required)**: Convert to PNG (`--export-png-dir` or `pdftoppm -png -r 160`) and inspect every page. Confirm Korean glyphs, Document heading hierarchy or Slide headline prominence, color contrast, table widths, uniform diagram card heights, crisp arrows, and zero clipping.
 
+## Display math (`$$` blocks, v0.10.0)
+
+Document and landscape layouts draw display formulas with MathText (matplotlib, `cm` font set, glyphs as outlines) → SVG → svglib → **vector paths** in the PDF. No LaTeX, shell or network. matplotlib is imported only when a document has a formula; install with `bash scripts/setup_venv.sh` (or `pip install 'matplotlib>=3.10.8,<4'`).
+
+**Syntax**: a stand-alone `$$` line opens, the next stand-alone `$$` closes. Lines between are joined with one space; `| _ * \ %` reach MathText untouched (no Markdown/XML pass). Code fences keep their `$$` as code.
+
+```
+$$
+ECE=\sum_{b=1}^{B}\frac{n_b}{N}\left|acc(b)-conf(b)\right|
+$$
+```
+
+**Supported** (verified): `+ - =`, `\times \div`, `\frac`, subscripts/superscripts, `\sum \prod`, `\alpha \sigma \mu \in \geq \leq`, `\mathrm{}`, `\log \exp`, `\left|x\right|`, `\qquad`, `90\%`. Other MathText commands may draw but are not guaranteed.
+**Not supported** (clear error or literal text): inline `$...$` (stays plain text), one-line `$$x$$`, `\[...\]`, `align`/`\begin`/`\\`/`&`, equation numbers and references, Hangul or any non-ASCII inside a formula (the cm font has no glyphs — write the explanation outside), formulas inside `columns`/`grid` cells, slides (`--layout slide` rejects `$$`). Landscape renders but is only smoke-tested.
+
+**Failure handling**: an empty block, a missing closing `$$`, a blank line inside, an unknown macro or a MathText parse error stops the render with `file:line:` of the opening `$$`; no PDF is written and nothing is replaced by an empty image. A formula wider than the frame is shrunk to fit (never enlarged); if that would go below 8pt it stops and asks you to split the formula into two `$$` blocks.
+
+**Layout tokens** (`layout/*.ttl`, points, optional): `rd:mathFontSize` 15 (8–72), `rd:mathSpaceBefore` 10 (0–72), `rd:mathSpaceAfter` 10 (0–72). Spacing collapses with the neighbours' (max, not sum) and `spaceBefore` is dropped at the top of a page. Colour = theme `colors.text`.
+
+**Writing order** (P1): concept definition → variable definitions → general formula (display block) → worked example → interpretation. Put formulas under a table instead of inside table cells. Write `pp` (percentage points) and `%` as different units. When the page count is not fixed, use `<!-- pagebreak -->` to keep margins; when it is fixed (`--expect-pages`), do not shrink type or formula spacing to squeeze it in.
+
+## Academic two-column layout (`--layout academic`, v0.10.0)
+
+`assets/layout/academic.ttl` (still `layoutMode document`) sets `rd:bodyColumns 2`. Only the title block and the overview span the full width; the whole body after it is ONE continuous two-column flow (left → right → next page, source order). There is no full-width band inside the body: no `flow: wide`, no auto-wide promotion, no page break on section changes. Branching is on the resolved token `tokens["body"]["columns"]`; layouts without the tokens stay one column.
+
+Overview: the first body heading `## 개요` / `## Overview` (also 초록/요약/Abstract/Summary) up to the next heading of the same or higher level; compatibility path: plain paragraphs before the first heading. No overview → columns start right under the title. A long overview continues full width onto the next pages, then columns start.
+
+Tokens (layout TTL → `tokens["body"]`): `rd:bodyColumns` 1|2, `rd:bodyColumnGap` 18, `rd:bodyColumnMinWidth` 180 (narrower → one column + warning), `rd:overviewFullWidth` true, `rd:overviewBodyGap` 7, `rd:balanceLastColumns` true, `rd:honorExplicitPageBreaks` false, `rd:tableCellPaddingX` 3.5, `rd:tableCellPaddingY` 2.5, `rd:chartLabelScale` 0.88. Academic typography: H2 13.5/18, H3 11.5/15, H4 10/13.5, body 9.5/14, small/table 8.2/11.2; margins L/R 17 mm, top 18, body bottom 26, footer baseline 13.5.
+
+Rules: `<!-- pagebreak -->` is ignored with a diagnostic unless `rd:honorExplicitPageBreaks true`; `<!-- flow: … -->` markers are never executed, only diagnosed. Heading keeps ≥2 lines of what follows; paragraphs keep ≥2 lines on each side of a split. Formulas are never split and are measured at the column width (too wide → error with the location; split the formula by hand). Tables of ≤5 rows (header included) stay whole when they fit; longer tables split at row boundaries with a repeated header and never leave a header-only or header+1-row fragment; column widths come from measured text. Bar/dot charts default to label scale 88% and are re-measured at the column width; diagrams reflow at the column width. Only the LAST page is balanced (bounded candidate search; kept natural if the page count, order or earlier pages would change; the reason is printed). Missing glyphs in the report fonts are reported (advisory; no subset fonts).
+
+Limits: slides ignore the markers and reject math; `--section-break fit` and `group=` are not applied; formulas in `columns`/`grid` cells are unsupported; 3+ columns, floats, footnotes, sidebars, auto equation numbers and PDF/UA are out of scope; the CJK paragraph-split spacing fix is academic-only. Fixtures: `examples/sample-academic.md`, `tests/fixtures/academic-layout.md`; `python3 scripts/render_md.py --input examples/sample-academic.md --layout academic --theme editorial --output out.pdf --expect-pages 3`.
+
+## Vector chart in the common panel (`diagram svgchart`, v0.10.0)
+
+An SVG **Plot** (axes, regions, lines, labels; no card/title/caption) goes through the native Diagram panel, so it looks like `bar`/`quadrant`/`cycle`: ```` ```diagram svgchart label=88% ```` with `eyebrow`, `path` (relative to the Markdown file, inside its folder), `theme: inherit|preserve`, `data_kind: conceptual|synthetic|measured` (+ `source`, `source_locator` for measured), `caption`. `inherit` maps `data-rd-role="primary|primary-tint|accent|accent-tint|ink|muted|soft|rule|paper|paper-2|white"` to the theme colours; `preserve` keeps the file's colours. The Plot is scaled to the panel's inner width, stays vector and is never promoted to full width. Unsafe SVG (script, foreignObject, raster image, external references, DOCTYPE/ENTITY, > 512 KB) and paths outside the Markdown folder are errors. Plain `![](x.svg)` is unchanged. Details and limits: `references/diagram-grammar.md` §15c. Example: `examples/sample-chart-panel.md`.
+
 ## DDS integration
 
 When the input `.md` was rendered by `document-design-system` (`scripts/render.py`), `render_md.py` parses `<!-- dds {...} -->` annotations silently and promotes semantic blocks automatically:
@@ -71,6 +108,7 @@ When the input `.md` was rendered by `document-design-system` (`scripts/render.p
 
 Load only the reference needed for the current task:
 - [assets/ontology/data-visualization.ttl](assets/ontology/data-visualization.ttl) — RDF/OWL catalog mapping 21 visualization types (19 `native`, 2 `diagram-design` template references); with [viz-vocabulary.ttl](assets/ontology/viz-vocabulary.ttl) (`rd:semanticColor`, `rd:dashPattern`, `rd:stripes`), [viz-shapes.ttl](assets/ontology/viz-shapes.ttl) (SHACL) and built-in [viz-concepts.ttl](assets/ontology/viz-concepts.ttl) for `~Customer`-style node kinds (`scripts/init_concepts.py`, `scripts/validate_concepts.py`)
+- [examples/sample-math.md](examples/sample-math.md), [examples/sample-math-edge.md](examples/sample-math-edge.md) — display-math samples (fictional values; page-end, over-wide and Hangul-adjacent cases)
 - [references/markdown-guide.md](references/markdown-guide.md) — Markdown syntax, `columns 2|3|4` (4 since v0.9.11; slide grid ratios `4/6`·`2:3`, `bare` (column card only), `frame=none`, height-fit figures), `grid 2x2`, image embedding, and `{layout, theme}.ttl` rules
 - [references/diagram-grammar.md](references/diagram-grammar.md) — exact DSL syntax for `steps`, `boundary`, `pipeline`, `layers`, `cycle`, `timeline`, `gantt`, `quadrant`, `compare`, `tree`, `funnel`, `pyramid`, `venn`, `architecture`, `schema`, `process`, `matrix`
 - [references/diagram-catalog.md](references/diagram-catalog.md) — `diagram-design` selection matrix and 20 copy-paste recipes
