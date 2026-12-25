@@ -108,19 +108,19 @@ check("DDS promotion, math and callouts coexist", [x["kind"] for x in b] == ["de
 # ── Flowable (size, scale, spacing) ──────────────────────────────────────────────────────────
 tokens, _ = load_design_system("document", "editorial")
 mt = tokens["math"]
-check("document defaults 15 / 10 / 10 pt", (mt["font_size"], mt["space_before"], mt["space_after"]) == (15.0, 10.0, 10.0), mt)
+check("document defaults body 8.9 / 10 / 10 pt", (mt["font_size"], mt["space_before"], mt["space_after"]) == (8.9, 10.0, 10.0), mt)
 tl, _ = load_design_system("landscape", "editorial")
 ts, _ = load_design_system("slide", "editorial")
-check("landscape and slide layouts load with the same defaults",
-      tl["math"] == mt and ts["math"] == mt, (tl["math"], ts["math"]))
+check("landscape has the document size; a layout without the token takes its body size",
+      tl["math"] == mt and ts["math"]["font_size"] == ts["typography"]["body"]["size"], (tl["math"], ts["math"]))
 
 W, H = 481.9, 700.0
 fl, sc = mb.build_math_flowable({"text": FIX["rair"], "source_line": 3}, mt, tokens["color"]["text"], W, H)
 check("small formula is never enlarged", sc == 1.0 and fl.draw_w < W, (sc, fl.draw_w))
 check("margins are flowable spacing", (fl.getSpaceBefore(), fl.getSpaceAfter()) == (10.0, 10.0))
-long_src = r"y=" + "+".join(f"a_{{{i}}}x_{{{i}}}" for i in range(1, 16))
+long_src = r"y=" + "+".join(f"a_{{{i}}}x_{{{i}}}" for i in range(1, 17))
 fl2, sc2 = mb.build_math_flowable({"text": long_src, "source_line": 9}, mt, tokens["color"]["text"], W, H)
-check("over-wide formula shrinks to the width and no further", sc2 < 1.0 and abs(fl2.draw_w - W) < 0.5 and 15 * sc2 >= 8.0, (sc2, fl2.draw_w))
+check("over-wide formula shrinks to the width and no further", sc2 < 1.0 and abs(fl2.draw_w - W) < 0.5 and 8.9 * sc2 >= 8.0, (sc2, fl2.draw_w))
 very_long = "y=" + "+".join(f"a_{{{i}}}x_{{{i}}}" for i in range(1, 40))
 check("too-small shrink -> error that tells to split, with the line",
       raises(lambda: mb.build_math_flowable({"text": very_long, "source_line": 12}, mt, tokens["color"]["text"], W, H), "나눠") is True)
@@ -178,14 +178,14 @@ def layout_variant(subst=None, drop=False):
     return p
 
 
-tk, _ = load_design_system(layout_variant({'rd:mathFontSize "15"': 'rd:mathFontSize "18"', 'rd:mathSpaceBefore "10"': 'rd:mathSpaceBefore "4"',
+tk, _ = load_design_system(layout_variant({'rd:mathFontSize "8.9"': 'rd:mathFontSize "18"', 'rd:mathSpaceBefore "10"': 'rd:mathSpaceBefore "4"',
                                            'rd:mathSpaceAfter "10"': 'rd:mathSpaceAfter "0"'}), "editorial")
 check("user TTL overrides the three tokens", tk["math"] == {"font_size": 18.0, "space_before": 4.0, "space_after": 0.0}, tk["math"])
 tk, _ = load_design_system(layout_variant(drop=True), "editorial")
 check("an older layout TTL without math tokens loads with defaults", tk["math"] == mt, tk["math"])
 for prop, bad in (("mathFontSize", "7.9"), ("mathFontSize", "72.5"), ("mathSpaceBefore", "-1"), ("mathSpaceBefore", "73"),
                   ("mathSpaceAfter", "-0.5"), ("mathSpaceAfter", "80")):
-    cur = {"mathFontSize": "15", "mathSpaceBefore": "10", "mathSpaceAfter": "10"}[prop]
+    cur = {"mathFontSize": "8.9", "mathSpaceBefore": "10", "mathSpaceAfter": "10"}[prop]
     res = None
     try:
         load_design_system(layout_variant({f'rd:{prop} "{cur}"': f'rd:{prop} "{bad}"'}), "editorial")
@@ -194,12 +194,12 @@ for prop, bad in (("mathFontSize", "7.9"), ("mathFontSize", "72.5"), ("mathSpace
     check(f"{prop}={bad} is rejected", bool(res) and prop in res, res)
 for lim in ("8", "72"):
     try:
-        load_design_system(layout_variant({'rd:mathFontSize "15"': f'rd:mathFontSize "{lim}"'}), "editorial")
+        load_design_system(layout_variant({'rd:mathFontSize "8.9"': f'rd:mathFontSize "{lim}"'}), "editorial")
         check(f"mathFontSize boundary {lim} accepted", True)
     except ValueError as exc:
         check(f"mathFontSize boundary {lim} accepted", False, exc)
 
-big = layout_variant({'rd:mathFontSize "15"': 'rd:mathFontSize "24"'})
+big = layout_variant({'rd:mathFontSize "8.9"': 'rd:mathFontSize "24"'})
 tk24, _ = load_design_system(big, "editorial")
 fl24, _ = mb.build_math_flowable({"text": FIX["rair"], "source_line": 1}, tk24["math"], tk24["color"]["text"], W, H)
 check("a larger rd:mathFontSize draws a larger formula", fl24.draw_h > fl.draw_h * 1.4, (fl24.draw_h, fl.draw_h))
@@ -266,7 +266,22 @@ check("align environment is reported unsupported", ok, m)
 ok, m = render_err("문단\n\n$$\nx_{\n$$\n", ":3:", "파싱 실패")
 check("MathText parse error names the start line", ok, m)
 ok, m = render_err("문단\n\n$$\n정확도=\\frac{1}{2}\n$$\n", ":3:", "ASCII")
-check("Hangul inside a formula is an error (cm font has no Hangul glyphs)", ok, m)
+check("Hangul outside \\text{} is an error that names \\text", ok and "\\text{" in m, m)
+r, pdf, _ = render("$$\n\\text{하루 매출}_t=\\frac{\\text{가용 현금}-\\alpha}{\\mathrm{번레이트}}\\times x_i\n$$\n")
+check("Hangul inside \\text{} and \\mathrm{} renders next to variables and symbols (v0.11.0)", r.returncode == 0 and pdf.exists(), r.stderr[-250:])
+_big = {**mt, "font_size": 17.8}
+_font = Path.home() / "Library/Fonts/NotoSansKR-Regular.ttf"
+for _n, _t in (("Hangul", r"\text{가}=\frac{\text{나}}{\text{다}}"), ("Latin", FIX["rair"])):
+    _s, _ = mb.build_math_flowable({"text": _t, "source_line": 1}, mt, "#000000", W, H, _font)
+    _b, _ = mb.build_math_flowable({"text": _t, "source_line": 1}, _big, "#000000", W, H, _font)
+    check(f"{_n} formula follows rd:mathFontSize (one size rule for all)", abs(_b.draw_h / _s.draw_h - 2) < 0.25, (_s.draw_h, _b.draw_h))
+ok, m = render_err("a\n\n$$\n\\text{\U0001F600}=1\n$$\n", ":3:")
+check("a glyph the report font lacks stops the render, no empty box", ok, m)
+_nodate = lambda t: re.sub(r"<dc:date>.*?</dc:date>", "", t, flags=re.S)  # noqa: E731
+_f = Path.home() / "Library/Fonts/NotoSansKR-Regular.ttf"
+check("ASCII-only formula is identical with or without the Hangul font (cm unchanged)",
+      _nodate(mb.math_to_svg(FIX["ece"], 15, "#000000")) == _nodate(mb.math_to_svg(FIX["ece"], 15, "#000000", _f))
+      and mb._math_rc(FIX["ece"], _f)["mathtext.fontset"] == "cm")
 ok, m = render_err("a\n\n$$\n$$\n", ":3:", "빈 수식")
 check("empty block error reaches the CLI with file and line", ok, m)
 ok, m = render_err("a\n\n$$\nx=1\n", ":3:", "닫는")

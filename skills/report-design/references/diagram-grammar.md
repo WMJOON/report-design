@@ -281,6 +281,7 @@ Values over an ordered x axis (quarters, months, years), one line per series, on
 - Each line ends with a direct label `series value` at the right (values only for one series); labels that would collide are pushed apart.
 - A trailing ` *` on one row (at most 1) shades that x position with `accent_tint` and colors its x label.
 - The y axis includes 0 when all values share a sign and the nearest one is within half of the farthest; otherwise it fits the data. A 0 line is drawn when values cross zero. Never put two units on one chart: draw two charts instead.
+- `height: 70%` (40–100%, v0.11.0) makes the plot area lower at the same text size and width, for a chart that should stay on the current page.
 - x labels thin out (every 2nd, 3rd …) when they would overlap; the last label always shows.
 
 ````markdown
@@ -291,6 +292,27 @@ unit: %
 - 2098Q3 | 12.1 | 1.4 | 0.2
 - 2098Q4 | 13.5 | 0.6 | 0.4 *
 - 2099Q1 | 13.0 | 0.1 | 0.9
+```
+````
+
+**Trend with change rate (one series, v0.11.0)**: four optional settings, all off by default.
+
+- `labels: all` writes the value at every point instead of the end label (`end`, the default). Labels move off the line at valleys and steep steps.
+- `value_title:` puts a heading over the plot; put the unit there and leave `unit:` out.
+- `change: 제목` adds a panel below with the change from the previous point in %, computed from the values (one decimal, half up; the first point has none). Values it divides by must be positive.
+- ` ~dashed` at the end of the last row(s) marks provisional values: dashed accent line, hollow marker, dashed bar and `*` after the number. Say in `caption:` what `*` means. Example: `examples/sample-line-change.md`.
+
+````markdown
+```diagram line
+eyebrow: 가상 월별 문의
+value_title: 문의 건수 (건)
+labels: all
+change: 전월 대비 증감률 (%)
+- 1월 | 40
+- 2월 | 52
+- 3월 | 47
+- 4월 | 88 ~dashed
+caption: * 4월은 잠정치
 ```
 ````
 

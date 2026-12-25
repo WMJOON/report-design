@@ -48,7 +48,7 @@ def bars(n):
 
 
 # 1) a tall table (about a landscape page) after a heading + paragraph: builds, no extra page, no sparse page
-for n in (17, 19, 21):
+for n in (23, 25, 27):  # 2.5pt cell padding since v0.11.0 (17, 19, 21 rows at 5pt)
     pages, err = build(doc(0, table(n)), "landscape")
     check(f"tall table ({n} rows), landscape builds", pages is not None, err)
     if pages:

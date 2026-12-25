@@ -121,10 +121,10 @@ RAIR=\frac{36}{36+4}=90\%
 $$
 ```
 
-- 지원: `+ - =`, `\times \div`, `\frac`, 첨자·거듭제곱, `\sum \prod`, `\alpha \sigma \mu \in \geq \leq`, `\mathrm{}`, `\log \exp`, `\left|x\right|`, `\qquad`, `90\%`.
-- 미지원: 문장 속 `$...$`(그대로 글자로 나옴), 한 줄 `$$x$$`, `\[...\]`, `align`·`\\`·`&`, 수식 번호·참조, 수식 안의 한글, `columns` 칸 안의 수식, 슬라이드.
+- 지원: `+ - =`, `\times \div`, `\frac`, 첨자·거듭제곱, `\sum \prod`, `\alpha \sigma \mu \in \geq \leq`, `\mathrm{}`, `\text{}`(v0.11.0부터 두 명령 안에 한글 가능: `\text{하루 매출}`), `\log \exp`, `\left|x\right|`, `\qquad`, `90\%`.
+- 미지원: 문장 속 `$...$`(그대로 글자로 나옴), 한 줄 `$$x$$`, `\[...\]`, `align`·`\\`·`&`, 수식 번호·참조, `\text{}`·`\mathrm{}` 밖의 한글, `columns` 칸 안의 수식, 슬라이드.
 - 오류는 입력 파일과 여는 `$$`의 줄 번호를 알려 주고 PDF를 만들지 않습니다. 가용 폭보다 넓으면 줄여서 맞추되 8pt 아래로 내려가면 수식을 나누라고 안내합니다.
-- 크기·간격은 layout TTL의 `rd:mathFontSize`(기본 15, 8–72), `rd:mathSpaceBefore`·`rd:mathSpaceAfter`(기본 10, 0–72)로 바꿉니다.
+- 크기·간격은 layout TTL의 `rd:mathFontSize`(기본은 본문 크기: A4 8.9, Academic 9.5. 범위 8–72), `rd:mathSpaceBefore`·`rd:mathSpaceAfter`(기본 10, 0–72)로 바꿉니다.
 
 예시: [`sample-math.md`](skills/report-design/examples/sample-math.md), [`sample-math-edge.md`](skills/report-design/examples/sample-math-edge.md)
 

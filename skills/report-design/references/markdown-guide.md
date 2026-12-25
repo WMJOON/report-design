@@ -84,7 +84,7 @@ Same block form as the base five: ```` ```diagram <variant> ````, optional `eyeb
 | `schema` | `- table 이름 \| 표지 \| 열,행`, indented `- 필드 \| 칩 \| 값` rows and `- + 꼬리말`, `- A > B \| 라벨` edges, `frame:`, `legend:` | ≤3 columns |
 | `bar` | `- 항목 \| 값` (음수가 있으면 양방향), or `series: A \| B` + `- 항목 \| a \| b` (stacked), optional `unit:`, `decimals:`, `total: 순증감` | 2–12 / 2–7 rows, 2–3 series |
 | `dot` | `series: 2023 \| 2024 \| 2025` + `- 항목 \| v1 \| v2 \| v3` | 2–12 / 2–7 rows, 2–4 series |
-| `line` | `- x \| 값` (one line), or `series: A \| B` + `- x \| a \| b`, optional `unit:`, `decimals:`, ` *` on one x | 3–16 / 3–10 points, 1–4 / 1–3 series |
+| `line` | `- x \| 값` (one line), or `series: A \| B` + `- x \| a \| b`, optional `unit:`, `decimals:`, `height: 70%` (plot height, 40–100%), ` *` on one x; one series also takes `labels: all`, `value_title:`, `change:`, trailing ` ~dashed` (v0.11.0) | 3–16 / 3–10 points, 1–4 / 1–3 series |
 
 Landscape A4 (`--layout landscape`) is about 1.5× the text width of portrait but a shorter page, so only counts that run along the width are relaxed; counts that stack vertically (tasks, rows, tree children, lanes of other diagrams) and all text lengths stay as in portrait:
 
@@ -136,7 +136,7 @@ A five-branch `tree` with three children each wants the right cell at 6 columns 
 
 ## Display math `$$ ... $$` (v0.10.0)
 
-A line that is only `$$` opens a formula; the next line that is only `$$` closes it (A4 `document` and `landscape`; slides reject it). Multi-line sources are joined with a space and handed to MathText as is, so `|x|`, `x_i`, `\%` never meet the table or inline-emphasis parser. Supported: `+ - =`, `\times \div`, `\frac`, `_`/`^`, `\sum \prod`, `\alpha \sigma \mu \in \geq \leq`, `\mathrm{}`, `\log \exp`, `\left|x\right|`, `\qquad`, `\%`. Unsupported: inline `$...$` (kept as text), one-line `$$x$$` (error), `\[...\]`, `align`, `\\`, `&`, numbering/references, non-ASCII (Hangul) inside a formula, formulas in `columns`/`grid` cells. Errors name `file:line` of the opening `$$`. Tokens: `rd:mathFontSize` (8–72, default 15), `rd:mathSpaceBefore`/`rd:mathSpaceAfter` (0–72, default 10) in the layout TTL. See SKILL.md "Display math".
+A line that is only `$$` opens a formula; the next line that is only `$$` closes it (A4 `document` and `landscape`; slides reject it). Multi-line sources are joined with a space and handed to MathText as is, so `|x|`, `x_i`, `\%` never meet the table or inline-emphasis parser. Supported: `+ - =`, `\times \div`, `\frac`, `_`/`^`, `\sum \prod`, `\alpha \sigma \mu \in \geq \leq`, `\mathrm{}`, `\text{}` (Hangul allowed inside both, v0.11.0), `\log \exp`, `\left|x\right|`, `\qquad`, `\%`. Unsupported: inline `$...$` (kept as text), one-line `$$x$$` (error), `\[...\]`, `align`, `\\`, `&`, numbering/references, non-ASCII (Hangul) outside `\text{}`/`\mathrm{}`, formulas in `columns`/`grid` cells. Errors name `file:line` of the opening `$$`. Tokens: `rd:mathFontSize` (8–72, default = body size since v0.11.0), `rd:mathSpaceBefore`/`rd:mathSpaceAfter` (0–72, default 10) in the layout TTL. See SKILL.md "Display math".
 
 ## Academic two-column `--layout academic` (v0.10.0)
 

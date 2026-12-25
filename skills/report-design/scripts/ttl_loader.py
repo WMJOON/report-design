@@ -205,7 +205,7 @@ def load_layout(layout_spec):
 
     # v0.10.0 display-math block tokens (pt). Optional, so layouts written before math support load unchanged.
     math = {
-        "font_size": _opt_float(g, lo, RD.mathFontSize, "mathFontSize", 15.0, 8.0, 72.0),
+        "font_size": _opt_float(g, lo, RD.mathFontSize, "mathFontSize", None, 8.0, 72.0),  # None = body size, set below
         "space_before": _opt_float(g, lo, RD.mathSpaceBefore, "mathSpaceBefore", 10.0, 0.0, 72.0),
         "space_after": _opt_float(g, lo, RD.mathSpaceAfter, "mathSpaceAfter", 10.0, 0.0, 72.0),
     }
@@ -221,6 +221,8 @@ def load_layout(layout_spec):
             "space_before": _one_float(g, tnode, RD.spaceBefore, f"{role}.spaceBefore", 0.0, 72.0),
             "space_after": _one_float(g, tnode, RD.spaceAfter, f"{role}.spaceAfter", 0.0, 72.0),
         }
+    if math["font_size"] is None:   # formulas read at the size of the prose around them (v0.11.0)
+        math["font_size"] = max(8.0, typography.get("body", {}).get("size", 8.0))
 
     expected_roles = set(DOCUMENT_TYPO_ROLES if mode == "document" else SLIDE_TYPO_ROLES)
     missing = expected_roles - set(typography)

@@ -618,7 +618,7 @@ _EXT_KV = {
     "venn": {"center", "center_label"},
     "bar": {"series", "unit", "decimals", "total"},
     "dot": {"series", "unit", "decimals"},
-    "line": {"series", "unit", "decimals"},
+    "line": {"series", "unit", "decimals", "labels", "value_title", "change", "height"},
     "svgchart": {"path", "theme", "data_kind", "source", "source_locator"},
 }
 
@@ -773,6 +773,9 @@ def parse_extended_diagram(variant, body_text):
         for idx, (_, parts, acc) in enumerate(items):
             node = base(acc)
             node["label"] = parts[0]
+            if variant == "line" and parts[-1].endswith(" ~dashed"):   # provisional point (v0.11.0)
+                parts = parts[:-1] + [parts[-1][:-len(" ~dashed")].strip()]
+                node["dashed"] = True
             vals = []
             for j, raw_v in enumerate(parts[1:]):
                 v, d = _chart_number(raw_v, f"{path}.items[{idx}].values[{j}]")
@@ -837,7 +840,7 @@ def _validate_extended(data, limits, path):
         "venn": ({"sets"}, {"center_label"}),
         "bar": ({"items", "decimals"}, {"series", "unit", "total"}),
         "dot": ({"items", "decimals", "series"}, {"unit"}),
-        "line": ({"items", "decimals"}, {"series", "unit"}),
+        "line": ({"items", "decimals"}, {"series", "unit", "labels", "value_title", "change", "height"}),
         "svgchart": ({"path"}, {"theme", "data_kind", "source", "source_locator"}),
     }
     req_v, opt_v = variant_fields[variant]
@@ -1007,7 +1010,7 @@ def _validate_extended(data, limits, path):
     elif variant == "line":
         rows = data["items"]
         _ext_count(rows, L["line_points_min"], L["line_points_max"], f"{path}.items", "points (x values)")
-        _ext_objects(rows, f"{path}.items", {"label", "values", "accent"}, ("label", "values"))
+        _ext_objects(rows, f"{path}.items", {"label", "values", "accent", "dashed"}, ("label", "values"))
         _check_accent_budget(rows, f"{path}.items", max_accents=1)
         series = data.get("series")
         if series is not None:
@@ -1022,6 +1025,26 @@ def _validate_extended(data, limits, path):
                     or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals)):
                 raise ValueError(f"{rpath}.values: expected {n_vals} number(s) after the x label (one per series)"
                                  + ("" if series else "; add 'series: A | B' for more than one line"))
+        if "height" in data:
+            m = re.fullmatch(r"(\d{2,3})%", str(data["height"]))
+            if not m or not 40 <= int(m.group(1)) <= 100:
+                raise ValueError(f"{path}.height: '{data['height']}' is not supported; use 40% to 100%")
+        if "labels" in data and data["labels"] not in {"all", "end"}:
+            raise ValueError(f"{path}.labels: '{data['labels']}' is not supported; use all or end")
+        _require_str(data, "value_title", L["chart_label"], path, required=False)
+        _require_str(data, "change", L["chart_label"], path, required=False)
+        dashed = [i for i, r in enumerate(rows) if r.get("dashed")]
+        for key, on in (("labels: all", data.get("labels") == "all"), ("change", "change" in data), ("~dashed", bool(dashed))):
+            if on and n_vals > 1:
+                raise ValueError(f"{path}: '{key}' works with one series only (found {n_vals})")
+        if dashed and (dashed[0] == 0 or dashed != list(range(dashed[0], len(rows)))):
+            raise ValueError(f"{path}.items[{dashed[0]}]: '~dashed' marks provisional points at the end of the line, after at "
+                             "least one confirmed point")
+        if "change" in data:
+            for idx, r in enumerate(rows[:-1]):
+                if r["values"][0] <= 0:
+                    raise ValueError(f"{path}.items[{idx}]: 'change' needs positive values (a change rate from "
+                                     f"{r['values'][0]:g} has no meaning)")
         if len({v for r in rows for v in r["values"]}) < 2:
             raise ValueError(f"{path}.items: every value is the same; nothing to plot")
         _require_str(data, "unit", L["chart_unit"], path, required=False)
@@ -1944,8 +1967,10 @@ class DiagramFlowable(Flowable):
             per = min(extra / n, detail["row_h"] * 0.5)
             detail["row_h"] += per
             return detail, per * n
+        if variant == "line" and "height" in self.data:
+            return detail, 0.0   # a set height is kept
         if variant == "line":
-            per = min(extra, detail["plot_h"] * 0.6)
+            per = min(extra, detail["plot_h"] * 0.6)   # the change panel keeps its height
             detail["plot_h"] += per
             return detail, per
         if variant in {"bar", "dot"}:
@@ -2408,13 +2433,31 @@ class DiagramFlowable(Flowable):
             text = (name + " " if name else "") + self._chart_fmt(last)
             ends.append({"j": j, "text": text, "w": pdfmetrics.stringWidth(text, val_font, val_size)})
         end_w = max(e["w"] for e in ends) + 12.0 * S
+        show_all, change = d.get("labels") == "all", None
+        if "change" in d:
+            v = [r["values"][0] for r in rows]
+            change = [None] + [(b / a - 1.0) * 100.0 for a, b in zip(v, v[1:])]
+            c_ticks, c_dec = self._nice_ticks(min(0.0, *change[1:]), max(0.0, *change[1:]))
+            c_txt = [("\u2212" if t < -1e-9 else "") + f"{abs(t):,.{c_dec}f}" for t in c_ticks]
+            y_lab_w = max(y_lab_w, max(pdfmetrics.stringWidth(t, "DS-Semibold", tick_size) for t in c_txt) + 5.0 * S)
+        inset = show_all or change is not None   # points at band centres, so labels and bars stay inside the plot
+        if show_all:
+            ends, end_w = [], 2.0 * S
         plot_x = y_lab_w
         plot_w = inner_w - plot_x - end_w
         if plot_w < inner_w * 0.5:
             raise FitOverflow("diagram(line): end labels leave too little room for the plot; shorten series names",
                               y_lab_w + end_w, inner_w * 0.5)
         n = len(rows)
-        step = plot_w / (n - 1)
+        step = plot_w / (n if inset else n - 1)
+        for on, texts, what in (
+                (show_all, [self._chart_fmt(r["values"][0], unit=False) + "*" * bool(r.get("dashed")) for r in rows], "point labels"),
+                (change is not None, [self._change_fmt(c) + "*" * bool(r.get("dashed"))
+                                      for c, r in zip(change or [], rows) if c is not None], "change labels")):
+            if on:
+                w = max(pdfmetrics.stringWidth(t, val_font, val_size) for t in texts) + 1.5 * S
+                if w > step:
+                    raise FitOverflow(f"diagram(line): {what} are wider than one x step; use fewer points or decimals", w, step)
         x_lab_w = max(pdfmetrics.stringWidth(r["label"], "DS-Semibold", tick_size) for r in rows) + 6.0 * S
         every = 1
         while every < n and step * every < x_lab_w:
@@ -2424,13 +2467,79 @@ class DiagramFlowable(Flowable):
             legend = list(enumerate(series))
         leg_h = xs["axis"].leading if legend else 0.0
         leg_gap = 8.0 * S if legend else 4.0 * S
-        plot_h = (150.0 if not self.presentation else 120.0) * S
+        plot_h = (150.0 if not self.presentation else 120.0) * S * int(str(d.get("height", "100%")).rstrip("%")) / 100
         tick_gap = 5.0 * S
+        title_h = xs["title"].fontSize * 1.5
+        if d.get("value_title"):
+            leg_h += title_h
+        if show_all:
+            leg_gap += val_size * 1.2   # room for a label above the top gridline
         total = leg_h + leg_gap + plot_h + tick_gap + tick_size * 1.2
-        return total, {"plot_x": plot_x, "plot_w": plot_w, "plot_h": plot_h, "lo": ticks[0], "hi": ticks[-1],
+        ch = None
+        if change is not None:
+            ch = {"vals": change, "ticks": c_ticks, "txt": c_txt, "plot_h": (60.0 if not self.presentation else 46.0) * S,
+                  "head": 12.0 * S + title_h + val_size * 1.5,
+                  "foot": val_size * 1.2 if any(c is not None and c < 0 for c in change) else 0.0}
+            total += ch["head"] + ch["plot_h"] + ch["foot"] + tick_gap + tick_size * 1.2
+        return total, {"inset": inset, "show_all": show_all, "change": ch, "title_h": title_h, "plot_x": plot_x, "plot_w": plot_w, "plot_h": plot_h, "lo": ticks[0], "hi": ticks[-1],
                        "ticks": ticks, "tick_txt": [tick_txt(t) for t in ticks], "every": every, "ends": ends,
                        "legend": legend, "leg_h": leg_h, "leg_gap": leg_gap, "tick_gap": tick_gap,
                        "val_font": val_font, "val_size": val_size, "tick_size": tick_size}
+
+    @staticmethod
+    def _change_fmt(v):
+        body = f"{math.floor(round(abs(v) * 10, 6) + 0.5) / 10:,.1f}"   # half up: 56.25 -> 56.3
+        return ("" if float(body.replace(",", "")) == 0 else "\u2212" if v < 0 else "+") + body
+
+    def _draw_line_change(self, canvas, x0, top, det, x_of, pitch):
+        """Period-over-period change bars under the line plot, on the same x positions (v0.11.0)."""
+        dp, S, ch, rows = self.dp, self._S, det["change"], self.data["items"]
+        px, pw, ph = x0 + det["plot_x"], det["plot_w"], ch["plot_h"]
+        canvas.saveState()
+        canvas.setFont("DS-Bold", self.xs["title"].fontSize)
+        canvas.setFillColor(_hex(dp["ink"]))
+        canvas.drawString(x0, top - 12.0 * S - self.xs["title"].fontSize, self.data["change"])
+        p_top = top - ch["head"]
+        bot = p_top - ph
+        lo, hi = ch["ticks"][0], ch["ticks"][-1]
+
+        def y_of(v):
+            return bot + (v - lo) / (hi - lo) * ph
+
+        canvas.setFont("DS-Semibold", det["tick_size"])
+        canvas.setFillColor(_hex(dp["soft"]))
+        for t, txt in zip(ch["ticks"], ch["txt"]):
+            _draw_line(canvas, px, y_of(t), px + pw, y_of(t), _blend(dp["rule"], self.white, 0.35), 0.5)
+            canvas.drawRightString(px - 5.0 * S, y_of(t) - det["tick_size"] * 0.34, txt)
+        bw, y0 = pitch * 0.44, y_of(0.0)
+        up, down = dp["accent"], self.tokens["color"]["primary"]
+        for i, (r, v) in enumerate(zip(rows, ch["vals"])):
+            if v is None:
+                continue
+            color, y = (up if v >= 0 else down), y_of(v)
+            canvas.saveState()
+            if r.get("dashed"):
+                canvas.setFillColor(_hex(_blend(color, self.white, 0.86)))
+                canvas.setStrokeColor(_hex(color))
+                canvas.setLineWidth(0.9 * S)
+                canvas.setDash([2.0 * S, 1.6 * S])
+            else:
+                canvas.setFillColor(_hex(color))   # solid theme colours, as in `bar`
+            canvas.rect(x_of(i) - bw / 2, min(y0, y), bw, abs(y - y0), stroke=1 if r.get("dashed") else 0, fill=1)
+            canvas.restoreState()
+            canvas.setFont(det["val_font"], det["val_size"])
+            canvas.setFillColor(_hex(color))
+            ly = y + 2.5 * S if v >= 0 else y - 1.5 * S - det["val_size"] * 0.8
+            text = self._change_fmt(v) + ("*" if r.get("dashed") else "")
+            w = pdfmetrics.stringWidth(text, det["val_font"], det["val_size"]) + 2.0 * S
+            canvas.saveState()   # keep the gridlines out of the label
+            canvas.setFillColor(_hex(dp["paper"]))
+            canvas.rect(x_of(i) - w / 2, ly - 0.8 * S, w, det["val_size"] * 0.9, stroke=0, fill=1)
+            canvas.restoreState()
+            canvas.drawCentredString(x_of(i), ly, text)
+        canvas.restoreState()
+        _draw_line(canvas, px, y0, px + pw, y0, dp["muted"], 0.9)
+        return bot - ch["foot"]
 
     def _line_marker(self, canvas, kind, cx, cy, r, fill_hex):
         canvas.saveState()
@@ -2441,6 +2550,28 @@ class DiagramFlowable(Flowable):
             canvas.rect(cx - r * 0.9, cy - r * 0.9, r * 1.8, r * 1.8, stroke=1, fill=1)
         else:
             canvas.circle(cx, cy, r, stroke=1, fill=1)
+        canvas.restoreState()
+
+    def _draw_point_labels(self, canvas, det, pts, bot, pitch, color):
+        """`labels: all`: a value at every point, placed off the line: below a valley, left of a steep rise, right of a
+        steep fall, otherwise above (v0.11.0)."""
+        S, size, rows = self._S, det["val_size"], self.data["items"]
+        canvas.saveState()
+        canvas.setFont(det["val_font"], size)
+        for i, (r, (x, y)) in enumerate(zip(rows, pts)):
+            text = self._chart_fmt(r["values"][0], unit=False) + ("*" if r.get("dashed") else "")
+            w = pdfmetrics.stringWidth(text, det["val_font"], size)
+            before = pts[i - 1][1] - y if i else 0.0
+            after = pts[i + 1][1] - y if i + 1 < len(pts) else 0.0
+            ly, steep = y + 5.0 * S, pitch * 0.5
+            if before > 2 * S and after > 2 * S and y - 5.0 * S - size > bot:
+                ly = y - 5.0 * S - size * 0.75
+            elif after > steep and before <= steep:
+                x -= min(w * 0.45, (pitch - w) / 2)
+            elif before > steep and after <= steep:
+                x += min(w * 0.45, (pitch - w) / 2)
+            canvas.setFillColor(_hex(self.dp["accent"] if r.get("dashed") else color))
+            canvas.drawCentredString(x, ly, text)
         canvas.restoreState()
 
     def _draw_line(self, canvas, x0, body_top, det):
@@ -2469,16 +2600,23 @@ class DiagramFlowable(Flowable):
             canvas.restoreState()
         top = body_top - det["leg_h"] - det["leg_gap"]
         bot = top - ph
+        if d.get("value_title"):
+            canvas.saveState()
+            canvas.setFont("DS-Bold", xs["title"].fontSize)
+            canvas.setFillColor(_hex(dp["ink"]))
+            canvas.drawString(x0, body_top - (det["leg_h"] - det["title_h"]) - xs["title"].fontSize, d["value_title"])
+            canvas.restoreState()
+        pitch = pw / (n if det["inset"] else n - 1)
 
         def x_of(i):
-            return px + i * pw / (n - 1)
+            return px + (i + 0.5 if det["inset"] else i) * pitch
 
         def y_of(v):
             return bot + (v - lo) / (hi - lo) * ph
 
         for r_i, r in enumerate(rows):   # 강조 x 위치: 옅은 띠 (플롯 영역 안으로 잘라 끝점에서도 카드 밖으로 나가지 않게)
             if r.get("accent"):
-                half = pw / (n - 1) * 0.42
+                half = pitch * 0.42
                 left = max(px, x_of(r_i) - half)
                 right = min(px + pw, x_of(r_i) + half)
                 canvas.saveState()
@@ -2495,11 +2633,16 @@ class DiagramFlowable(Flowable):
         shown = set(range(0, n, det["every"])) | {n - 1}
         if det["every"] > 1 and (n - 1) % det["every"] and (n - 1) - max(i for i in shown if i < n - 1) < det["every"]:
             shown.discard(max(i for i in shown if i < n - 1))   # 마지막 라벨과 겹치는 바로 앞 라벨
-        for i in sorted(shown):
-            if rows[i].get("accent"):
-                canvas.setFillColor(_hex(dp["accent"]))
-            canvas.drawCentredString(x_of(i), ty, rows[i]["label"])
-            canvas.setFillColor(_hex(dp["soft"]))
+        x_rows = [ty]
+        if det["change"]:
+            low = self._draw_line_change(canvas, x0, ty - det["tick_size"] * 0.2, det, x_of, pitch)
+            x_rows.append(low - det["tick_gap"] - det["tick_size"])
+        for row_y in x_rows:
+            for i in sorted(shown):
+                if rows[i].get("accent"):
+                    canvas.setFillColor(_hex(dp["accent"]))
+                canvas.drawCentredString(x_of(i), row_y, rows[i]["label"])
+                canvas.setFillColor(_hex(dp["soft"]))
         canvas.restoreState()
         if lo < 0 < hi:
             _draw_line(canvas, px, y_of(0.0), px + pw, y_of(0.0), dp["muted"], 0.9)
@@ -2517,13 +2660,34 @@ class DiagramFlowable(Flowable):
             canvas.setDash([v * S for v in dash] if dash else [])
             path = canvas.beginPath()
             path.moveTo(*pts[0])
-            for pt in pts[1:]:
+            n_solid = next((i for i, r in enumerate(rows) if r.get("dashed")), n)
+            for pt in pts[1:n_solid]:
                 path.lineTo(*pt)
             canvas.drawPath(path, stroke=1, fill=0)
+            if n_solid < n:   # provisional tail: dashed accent line, hollow markers
+                canvas.setStrokeColor(_hex(dp["accent"]))
+                canvas.setLineCap(0)
+                canvas.setDash([3.2 * S, 2.2 * S])
+                tail = canvas.beginPath()
+                tail.moveTo(*pts[n_solid - 1])
+                for pt in pts[n_solid:]:
+                    tail.lineTo(*pt)
+                canvas.drawPath(tail, stroke=1, fill=0)
             canvas.restoreState()
             r_m = 2.2 * S if n <= 12 else 1.7 * S
-            for x, y in pts:
+            for x, y in pts[:n_solid]:
                 self._line_marker(canvas, mk, x, y, r_m, color)
+            for x, y in pts[n_solid:]:
+                canvas.saveState()
+                canvas.setFillColor(_hex(self.white))
+                canvas.setStrokeColor(_hex(dp["accent"]))
+                canvas.setLineWidth(1.3 * S)
+                canvas.circle(x, y, r_m, stroke=1, fill=1)
+                canvas.restoreState()
+            if det["show_all"]:
+                self._draw_point_labels(canvas, det, pts, bot, pitch, color)
+        if not det["ends"]:
+            return
         # 끝 라벨: 마지막 점 높이에 두고 겹치면 위아래로 민다
         gap = det["val_size"] * 1.25
         ends = sorted(({**e, "y": y_of(rows[-1]["values"][e["j"]])} for e in det["ends"]), key=lambda e: e["y"])

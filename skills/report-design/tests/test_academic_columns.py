@@ -70,12 +70,12 @@ check("academic tokens", ta["body"] == {"columns": 2, "column_gap": 18.0, "colum
 ty = ta["typography"]
 check("academic typography: body 9.5/14, H2 13.5/18, H3 11.5/15, H4 10/13.5, small 8.2/11.2",
       [(ty[k]["size"], ty[k]["leading"]) for k in ("body", "h2", "h3", "h4", "small")] == [(9.5, 14.0), (13.5, 18.0), (11.5, 15.0), (10.0, 13.5), (8.2, 11.2)])
-check("academic math tokens stay 15 / 10 / 10", ta["math"] == {"font_size": 15.0, "space_before": 10.0, "space_after": 10.0})
+check("academic math tokens: body 9.5 / 10 / 10", ta["math"] == {"font_size": 9.5, "space_before": 10.0, "space_after": 10.0})
 for lay in ("document", "landscape", "slide"):
     t, _ = load_design_system(lay, "editorial")
     bd = t["body"]
-    check(f"{lay} layout (no body tokens) is one column, no table/chart overrides",
-          bd["columns"] == 1 and bd["table_pad_x"] is None and bd["table_pad_y"] is None and bd["chart_label_scale"] is None and not bd["honor_page_breaks"], bd)
+    check(f"{lay} layout is one column, no table width/chart overrides, A4 cell padding 2.5pt",
+          bd["columns"] == 1 and bd["table_pad_x"] is None and bd["table_pad_y"] == (None if lay == "slide" else 2.5) and bd["chart_label_scale"] is None and not bd["honor_page_breaks"], bd)
 check("columnGap / gridColumns of academic are untouched (columns N fences keep their meaning)",
       ta["spacing"]["column_gap"] == 12.0 and ta["grid"]["columns"] == 10, (ta["spacing"]["column_gap"], ta["grid"]["columns"]))
 
@@ -346,8 +346,8 @@ r, pdf = render(doc("보통 문장과 희귀 문자 \U00020BB7 포함\n"), extra
 check("missing-glyph diagnostic names the font and the character", r.returncode == 0 and "has no glyph" in r.stderr, r.stderr[-300:])
 r, pdf = render(doc(para(1)), extra=("--expect-pages", "1"))
 check("ordinary Korean/English text raises no glyph warning", "has no glyph" not in r.stderr, r.stderr[-200:])
-r, pdf = render((SK / "tests/fixtures/academic-layout.md").read_text(encoding="utf-8"), extra=("--expect-pages", "3"))
-check("fixture academic-layout.md renders in 3 pages, pagebreak ignored with a diagnostic",
+r, pdf = render((SK / "tests/fixtures/academic-layout.md").read_text(encoding="utf-8"), extra=("--expect-pages", "2"))
+check("fixture academic-layout.md renders in 2 pages (body-size formulas, v0.11.0), pagebreak ignored with a diagnostic",
       r.returncode == 0 and "ignored" in r.stderr, r.stderr[-300:])
 if r.returncode == 0:
     check("fixture: no blank page", all(len(t.strip()) > 80 for t in pages_text(pdf)), [len(t) for t in pages_text(pdf)])

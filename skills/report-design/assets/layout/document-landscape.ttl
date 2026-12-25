@@ -24,9 +24,12 @@ rd:DocumentLandscapeLayout a rd:Layout ;
     rd:rowGap "8"^^xsd:decimal ;
     rd:paragraphGap "5"^^xsd:decimal ;
 
+    # Table cell padding above/below the text, pt (v0.11.0; 5 before).
+    rd:tableCellPaddingY "2.5"^^xsd:decimal ;
+
     # Display-math block (`$$` ... `$$`, v0.10.0), points. Optional: layouts without them use these defaults.
-    #   mathFontSize 8-72, mathSpaceBefore/After 0-72. Spacing collapses with neighbours' spacing (max, not sum).
-    rd:mathFontSize "15"^^xsd:decimal ;
+    #   mathFontSize 8-72 (= body size, v0.11.0), mathSpaceBefore/After 0-72. Spacing collapses with neighbours' spacing (max, not sum).
+    rd:mathFontSize "8.9"^^xsd:decimal ;
     rd:mathSpaceBefore "10"^^xsd:decimal ;
     rd:mathSpaceAfter "10"^^xsd:decimal ;
 

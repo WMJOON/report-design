@@ -42,8 +42,8 @@ rd:AcademicLayout a rd:Layout ;
     rd:chartLabelScale "0.88"^^xsd:decimal ;
 
     # Display-math block (`$$` ... `$$`, v0.10.0), points. Optional: layouts without them use these defaults.
-    #   mathFontSize 8-72, mathSpaceBefore/After 0-72. Spacing collapses with neighbours' spacing (max, not sum).
-    rd:mathFontSize "15"^^xsd:decimal ;
+    #   mathFontSize 8-72 (= body size, v0.11.0), mathSpaceBefore/After 0-72. Spacing collapses with neighbours' spacing (max, not sum).
+    rd:mathFontSize "9.5"^^xsd:decimal ;
     rd:mathSpaceBefore "10"^^xsd:decimal ;
     rd:mathSpaceAfter "10"^^xsd:decimal ;
 

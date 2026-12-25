@@ -2667,7 +2667,8 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 story.pop()
             if story and getattr(story[-1], "_rd_para", False) and isinstance(story[-1], Paragraph):
                 story[-1].keepWithNext = True  # the lead-in sentence never ends a page without its formula
-            flow, shrink = build_math_flowable(blk, tokens["math"], c["text"], content_width, frame_height)
+            flow, shrink = build_math_flowable(blk, tokens["math"], c["text"], content_width, frame_height,
+                                               text_font=tokens.get("math_text_font"))
             if shrink < 1.0:
                 print(f"math: line {blk.get('source_line')} scaled to {shrink:.0%} to fit the width (v0.10.0)", file=sys.stderr)
             story.append(flow)
@@ -3011,6 +3012,7 @@ def _render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir
     ORIENTATION = layout["canvas"].get("orientation", "portrait") if mode != "slide" else "landscape"
     tokens["orientation"] = ORIENTATION
     register_fonts(tokens, font_dir)
+    tokens["math_text_font"] = font_dir / tokens["font_files"]["regular"]  # Hangul inside \\text{} (v0.11.0)
     style = build_styles(tokens, mode)
 
     md_text = md_path.read_text(encoding="utf-8")
