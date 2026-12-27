@@ -83,6 +83,10 @@ Same block form as the base five: ```` ```diagram <variant> ````, optional `eyeb
 | `matrix` | `cols: 상태 \| …`, `values: 코드=라벨 @색 \| …`, rows `row: 코드 \| 이름 \| dotted.identifier` (or `rows: 코드=이름 \| …`), cells `- 행코드 \| 열번호 \| 값코드, 값코드 \| 참조`; 0–3 chips per cell, empty cells left out, legend automatic | A4 2–16 rows × 2–4 columns; landscape 2–12 × 2–6; 16:9 2–8 × 2–5 |
 | `schema` | `- table 이름 \| 표지 \| 열,행`, indented `- 필드 \| 칩 \| 값` rows and `- + 꼬리말`, `- A > B \| 라벨` edges, `frame:`, `legend:` | ≤3 columns |
 | `bar` | `- 항목 \| 값` (음수가 있으면 양방향), or `series: A \| B` + `- 항목 \| a \| b` (stacked), optional `unit:`, `decimals:`, `total: 순증감` | 2–12 / 2–7 rows, 2–3 series |
+| `flow` | `- source \| 이름 \| 값 [\| 남은 값]`, `- stage \| 이름 \| 값`, `- drop \| 이름 \| 값`, optional `total:` (v0.12.0) | 1–6 / 1–5 sources, 1–4 stages |
+| `dotgrid` | `- 이름 \| 값`, optional `shape: ring`, `per: 10` (v0.12.0) | 2–5 parts |
+| `share` | `- 이름 \| 값` (v0.12.0) | 2–5 parts |
+| `upset` | `sets: A \| B`, `- A + B \| 값`, optional `other: 그 밖 \| 값`, `totals:` (v0.12.0) | 2–6 / 2–5 sets, 2–10 / 2–8 rows |
 | `dot` | `series: 2023 \| 2024 \| 2025` + `- 항목 \| v1 \| v2 \| v3` | 2–12 / 2–7 rows, 2–4 series |
 | `line` | `- x \| 값` (one line), or `series: A \| B` + `- x \| a \| b`, optional `unit:`, `decimals:`, `height: 70%` (plot height, 40–100%), ` *` on one x; one series also takes `labels: all`, `value_title:`, `change:`, trailing ` ~dashed` (v0.11.0) | 3–16 / 3–10 points, 1–4 / 1–3 series |
 

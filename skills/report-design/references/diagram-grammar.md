@@ -43,6 +43,10 @@ Native ReportLab vector diagrams styled after [cathrynlavery/diagram-design](htt
 | Compare amounts across categories; signed change; a change split into 2–3 components | ```` ```diagram bar ```` | 2–12 / 2–7 rows, 1–3 series |
 | One value per row at 2–4 points in time (share, rate) | ```` ```diagram dot ```` | 2–12 / 2–7 rows, 2–4 series |
 | Change over many periods (quarterly margin, a trend of 3+ points) | ```` ```diagram line ```` | 3–16 / 3–10 points, 1–4 / 1–3 series |
+| How collected items became the counted set, and what was removed | ```` ```diagram flow ```` | 1–6 / 1–5 sources, 1–4 stages |
+| Size and make-up of one set, one dot per item | ```` ```diagram dotgrid ```` | 2–5 parts, 10–3,000 dots |
+| Parts of one whole on one 100% bar | ```` ```diagram share ```` | 2–5 parts |
+| Overlap counts between more sets than a venn holds | ```` ```diagram upset ```` | 2–6 / 2–5 sets, 2–10 / 2–8 rows |
 
 ## Variant syntax
 
@@ -339,6 +343,41 @@ Theme roles (`theme: inherit`): an element with `data-rd-role="<role>"` gets tha
 Safety: a file over 512 KB, DOCTYPE/ENTITY, `<script>`, `<foreignObject>`, `<image>`, `<iframe>`, animation elements, event attributes, any `href` that is not `#id`, `url()` to a file or `@import` is an error. Characters with no glyph in the report fonts are warned.
 
 Data nature: say what the figure is. `conceptual` = no data (no invented numeric ticks); `synthetic` = example values; `measured` = reported values with their source and locator. A published ECE is shown as the bar chart it is, not rebuilt into a reliability curve. Reference fixtures: `examples/sample-chart-panel.md` with `examples/figures/` (calibration regions with y=x line, step + line with delay band and intervention marker, reliability diagram where above the diagonal means under-confidence). Native `quadrant` and `bar decimals: 2` are reused for the behaviour quadrant and the measured ECE. Native data DSLs for these three plots are not provided; draw the Plot as SVG.
+
+### 15d. `flow` · `dotgrid` · `share` · `upset` (survey charts, v0.12.0)
+
+For reports that count collected items. Numbers are checked, never adjusted: a sum that does not add up stops the render and names the stage or set.
+
+- **`flow`** (sources → stages, Sankey): `- source | 이름 | 값 [| 첫 단계에 남은 값]` (1–6 / 1–5), then `- stage | 이름 | 값` (1–4), each followed by its `- drop | 이름 | 값` lines (0–4 / 0–3: what was removed before that stage). Previous total − drops = stage. Give the 4th source value for every source or for none; without it the sources join in one column named by `total:` (default 전체), because which source lost what is unknown. A narrow cell holds fewer stages: an `--layout academic` column takes 2 (3 stages stop with a message).
+- **`dotgrid`** (one dot = one item): `- 이름 | 값`, 2–5 parts, `shape: grid|ring`, 10–3,000 dots; `per: 10` makes one dot ten items (rounded; the legend then says 약).
+- **`share`** (one 100% bar): `- 이름 | 값`, 2–5 parts of one whole; shares are computed (1 decimal, may not sum to exactly 100.0).
+- **`upset`** (exclusive overlaps): `sets: A | B | C` (2–6 / 2–5), `- A + B | 값` = items in exactly A and B (2–10 / 2–8 rows), `other: 그 밖 | 값` for the combinations not listed, `totals:` one number per set (computed when there is no `other:`).
+
+` *` marks the focal part (one in `dotgrid`/`share`, two in `flow`/`upset`). `unit:` as in `bar`.
+
+````markdown
+```diagram flow
+eyebrow: METHOD · 수집에서 집계까지
+unit: 건
+- source | 게시판 가 | 700 | 400
+- source | 게시판 나 | 300 | 200
+- stage | 조사 대상 | 600
+- drop | 다른 분야 | 400
+- stage | 집계한 글 | 550 *
+- drop | 겹친 글 | 50
+basis: 게시판 2곳의 글 1,000건
+asof: 2099년 12월 1일
+source: [공개 목록](https://example.org/list)
+check: direct
+note: 제목에 분야가 없는 글은 빠졌을 수 있음
+```
+````
+
+### 15e. Evidence strip (v0.12.0)
+
+Optional lines inside the panel, under the figure: `basis:` 모수, `asof:` 시점, `source:` 출처 (`[이름](https://…)` is clickable), `check:` 확인, `note:` 주의. Works in every extended native variant (`timeline`, `gantt`, `quadrant`, `compare`, `tree`, `funnel`, `pyramid`, `venn`, `bar`, `dot`, `line` and the four above); not in `steps`/`boundary`/`pipeline`/`layers`/`cycle`, the SVG maps, `svgchart` (it has its own `source:`) or tables.
+
+`check:` is how the author verified the number, and needs `source:`: `direct` 직접 집계, `original` 원문 확인 (filled marker); `reported` 보도로 확인, `unverified` 미확인 (hollow marker). Never write `direct` or `original` for a number read only in an article or abstract. Use `note:` for what the number excludes or cannot be compared with.
 
 ### 16. `architecture` (current-state system map)
 

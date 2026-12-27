@@ -196,6 +196,38 @@ dv:DotPlot a dv:QuantitativeChart ;
     dv:recommendedMaxItems 12 ;
     dv:whenToUse "Each row's value at 2-4 points in time (shares, rates) on one axis: hollow first, filled last, path between."@en .
 
+dv:AttritionFlow a dv:QuantitativeChart ;
+    skos:prefLabel "Attrition Flow (Sankey)"@en , "선별 흐름도"@ko ;
+    dv:fenceKeyword "flow" ;
+    dv:renderEngine "native" ;
+    dv:maxAccents 2 ;
+    dv:recommendedMaxItems 6 ;
+    dv:whenToUse "How collected items from 1-6 sources become the counted set over 1-4 stages, with what each stage removed; the totals must add up."@en .
+
+dv:DotGrid a dv:QuantitativeChart ;
+    skos:prefLabel "Unit Chart (dot grid or ring)"@en , "낱개 점 그림"@ko ;
+    dv:fenceKeyword "dotgrid" ;
+    dv:renderEngine "native" ;
+    dv:maxAccents 1 ;
+    dv:recommendedMaxItems 5 ;
+    dv:whenToUse "Size and make-up of one set, one dot per item (or per N items), 10-3000 dots."@en .
+
+dv:ShareBar a dv:QuantitativeChart ;
+    skos:prefLabel "Share Bar (100%)"@en , "구성비 막대"@ko ;
+    dv:fenceKeyword "share" ;
+    dv:renderEngine "native" ;
+    dv:maxAccents 1 ;
+    dv:recommendedMaxItems 5 ;
+    dv:whenToUse "2-5 parts of one whole as a single 100% bar with count and share."@en .
+
+dv:UpSet a dv:QuantitativeChart ;
+    skos:prefLabel "UpSet Plot"@en , "겹침 조합 차트"@ko ;
+    dv:fenceKeyword "upset" ;
+    dv:renderEngine "native" ;
+    dv:maxAccents 2 ;
+    dv:recommendedMaxItems 10 ;
+    dv:whenToUse "Exclusive overlap counts between 2-6 sets, where a venn cannot hold the numbers."@en .
+
 dv:Gantt a dv:QuantitativeChart ;
     skos:prefLabel "Gantt Schedule"@en , "간트 차트"@ko ;
     dv:fenceKeyword "gantt" ;

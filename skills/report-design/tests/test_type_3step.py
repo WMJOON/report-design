@@ -64,7 +64,7 @@ def example_blocks(a4):
 
 
 blocks = example_blocks(False)
-check("fixture: 20 diagram types (17 diagrams + bar, dot, line)", len(blocks) == 20, sorted(blocks))
+check("fixture: 24 diagram types (17 diagrams + bar, dot, line + flow, dotgrid, share, upset)", len(blocks) == 24, sorted(blocks))
 # the matrix examples are 6 columns (16:9 / landscape); A4 portrait allows 2-4, so A4 takes this one
 MATRIX_A4 = """```diagram matrix
 eyebrow: 가상 대응표

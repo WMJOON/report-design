@@ -564,13 +564,17 @@ def _draw_stack(canvas, measured, x, top_y, gap):
     return cursor
 
 
+from survey_charts import (EVIDENCE_KEYS, SURVEY_FIELDS, SURVEY_KV, SURVEY_LIMITS, SURVEY_VARIANTS,  # noqa: E402  (v0.12.0)
+                           SurveyChartMixin, parse_survey, validate_evidence, validate_survey)
+
+
 # ══ Extended native variants ═════════════════════════════════════════════════
 # timeline, gantt, quadrant, compare, tree, funnel, pyramid, venn.
 # Same contract as the five base variants: validated dict → DiagramFlowable,
 # 8-key theme palette only, accent budget of 2, A4 and 16:9 limits.
 
 EXTENDED_DIAGRAM_VARIANTS = {"timeline", "gantt", "quadrant", "compare", "tree", "funnel", "pyramid", "venn",
-                             "bar", "dot", "line", "svgchart"}
+                             "bar", "dot", "line", "svgchart"} | SURVEY_VARIANTS
 DIAGRAM_VARIANTS = DIAGRAM_VARIANTS | EXTENDED_DIAGRAM_VARIANTS
 
 DIAGRAM_LIMITS["document"].update({
@@ -602,6 +606,9 @@ DIAGRAM_LIMITS["presentation"].update({
     "line_points_min": 3, "line_points_max": 10, "line_x_label": 8, "line_series_max": 3,
 })
 
+for _mode, _lim in SURVEY_LIMITS.items():
+    DIAGRAM_LIMITS[_mode].update(_lim)
+
 # Landscape A4 (--layout landscape): about 1.5x the text width of portrait A4 but a shorter page. Only counts
 # that run along the width are relaxed (items per row at the same per-item width); counts that stack
 # vertically (tasks, rows, levels, tree children, lanes) and all text lengths stay as in portrait.
@@ -620,6 +627,7 @@ _EXT_KV = {
     "dot": {"series", "unit", "decimals"},
     "line": {"series", "unit", "decimals", "labels", "value_title", "change", "height"},
     "svgchart": {"path", "theme", "data_kind", "source", "source_locator"},
+    **SURVEY_KV,
 }
 
 
@@ -649,6 +657,8 @@ def parse_extended_diagram(variant, body_text):
     path = f"diagram({variant})"
     data = {"type": "diagram", "variant": variant}
     keys = {"eyebrow", "title", "caption"} | _EXT_KV.get(variant, set())
+    if variant != "svgchart":  # svgchart has its own source / source_locator
+        keys |= set(EVIDENCE_KEYS)
     items = []
     for raw in body_text.splitlines():
         if not raw.strip() or raw.strip().startswith("#"):
@@ -656,7 +666,7 @@ def parse_extended_diagram(variant, body_text):
         m = re.match(r"^([a-z_]+)\s*:\s*(.+)$", raw.strip())
         if m and m.group(1) in keys and not raw[:1].isspace():
             k, v = m.group(1), m.group(2).strip()
-            if k in {"columns", "criteria", "quadrants", "series"}:
+            if k in {"columns", "criteria", "quadrants", "series", "sets"}:
                 data[k] = _split_bar(v)
             elif k in {"x", "y"}:
                 parts = _split_bar(v)
@@ -681,6 +691,10 @@ def parse_extended_diagram(variant, body_text):
         if items:
             raise ValueError(f"{path}: svgchart takes key: value lines only (eyebrow, path, theme, data_kind, source, "
                              f"source_locator, caption), not list items")
+        return data
+
+    if variant in SURVEY_VARIANTS:
+        parse_survey(variant, data, items, path)
         return data
 
     if variant == "timeline":
@@ -842,9 +856,12 @@ def _validate_extended(data, limits, path):
         "dot": ({"items", "decimals", "series"}, {"unit"}),
         "line": ({"items", "decimals"}, {"series", "unit", "labels", "value_title", "change", "height"}),
         "svgchart": ({"path"}, {"theme", "data_kind", "source", "source_locator"}),
+        **SURVEY_FIELDS,
     }
     req_v, opt_v = variant_fields[variant]
     allowed = {"type", "width", "variant", "eyebrow", "title", "level", "caption"} | req_v | opt_v
+    if variant != "svgchart":
+        allowed |= set(EVIDENCE_KEYS)
     unknown = set(data) - allowed
     if unknown:
         raise ValueError(f"{path}: unsupported fields for diagram/{variant}: {', '.join(sorted(unknown))}")
@@ -852,6 +869,11 @@ def _validate_extended(data, limits, path):
     if missing:
         raise ValueError(f"{path}: missing required fields for diagram/{variant}: {', '.join(sorted(missing))}")
     L = limits
+    if variant != "svgchart":
+        validate_evidence(data, path)
+    if variant in SURVEY_VARIANTS:
+        validate_survey(data, L, path)
+        return
 
     if variant == "svgchart":
         from svg_chart import THEMES, DATA_KINDS
@@ -1137,7 +1159,7 @@ def tree_l1_limit(inner_w, title_size, gap, pad, base_max, cap):
     return max(base_max, min(cap, fit))
 
 
-class DiagramFlowable(Flowable):
+class DiagramFlowable(SurveyChartMixin, Flowable):
     """Self-measuring vector editorial diagram flowable for ReportLab."""
 
     def __init__(self, data, tokens, presentation=False, target_height=None, bare=False):
@@ -1290,6 +1312,7 @@ class DiagramFlowable(Flowable):
         eyebrow_gap = 8.0 if not self.presentation else 14.0
 
         variant = self.data["variant"]
+        ev_h, ev = 0.0, None  # evidence strip (v0.12.0)
         if variant == "steps":
             body_h, detail = self._measure_steps(inner_w)
         elif variant == "boundary":
@@ -1303,6 +1326,8 @@ class DiagramFlowable(Flowable):
         elif variant in EXTENDED_DIAGRAM_VARIANTS:
             self.xs = ext_styles_for(self.dp, self.presentation, self.label * self.fit, self.tokens)
             body_h, detail = getattr(self, f"_measure_{variant}")(inner_w)
+            if variant != "svgchart":
+                ev_h, ev = self._measure_evidence(inner_w)
         else:
             raise ValueError(f"Unsupported diagram variant: {variant}")
 
@@ -1313,7 +1338,7 @@ class DiagramFlowable(Flowable):
             cap_p = _para(self.data["caption"], self.styles["caption"])
             _, cap_h = cap_p.wrap(avail_width, avail_height)
 
-        box_h = pad_top + eyebrow_h + eyebrow_gap + body_h + pad_bot
+        box_h = pad_top + eyebrow_h + eyebrow_gap + body_h + ev_h + pad_bot
         natural_total = box_h + (cap_gap + cap_h if cap_p else 0.0)
         self._natural = natural_total
 
@@ -1355,6 +1380,8 @@ class DiagramFlowable(Flowable):
             "body_shift": body_shift,
             "box_h": box_h,
             "detail": detail,
+            "ev": ev,
+            "ev_h": ev_h,
             "cap_p": cap_p,
             "cap_h": cap_h,
             "cap_gap": cap_gap,
@@ -1962,6 +1989,8 @@ class DiagramFlowable(Flowable):
 
     def _grow_extended(self, variant, detail, extra, inner_w):
         """Absorb slide fill height. Returns (detail, used); the remainder centers the body."""
+        if variant in SURVEY_VARIANTS:
+            return self._grow_survey(variant, detail, extra)
         if variant == "gantt":
             n = len(detail["rows"])
             per = min(extra / n, detail["row_h"] * 0.5)
@@ -3315,6 +3344,8 @@ class DiagramFlowable(Flowable):
             self._draw_cycle(c, lo["pad_x"], body_top, lo["detail"])
         elif variant in EXTENDED_DIAGRAM_VARIANTS:
             getattr(self, f"_draw_{variant}")(c, lo["pad_x"], body_top, lo["detail"])
+        if lo["ev"]:
+            self._draw_evidence(c, lo["pad_x"], box_y + lo["pad_bot"] + lo["ev_h"], lo["ev"])
 
         if lo["cap_p"]:
             lo["cap_p"].drawOn(c, 0, 0)
