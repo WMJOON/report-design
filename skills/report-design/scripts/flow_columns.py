@@ -46,7 +46,7 @@ def split_overview(blocks):
         return [], blocks
     lead = []
     for b in blocks[:first]:
-        if b["kind"] == "paragraph":
+        if b["kind"] in ("paragraph", "footnotes"):
             lead.append(b)
         else:
             return [], blocks  # something other than prose precedes the first heading: no implicit overview

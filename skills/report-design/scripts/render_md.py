@@ -53,6 +53,7 @@ from reportlab.platypus import (
 )
 from ttl_loader import load_concepts, load_design_system
 import flow_columns as fc
+import footnotes as fn
 from math_block import PAGES_WITH_MATH, MathBlockError, build_math_flowable, collect_math_block, reject_inline_dollars
 from ratio_fit import FIT_PASSES, RatioFit
 from svg_diagrams import SvgOverflow, SvgWordOverflow, PROCESS_MIN_LANE_PAD, SVG_DIAGRAM_VARIANTS, build_svg_diagram
@@ -183,7 +184,7 @@ def inline_md(text, accent_hex=None):
     """Convert inline Markdown (bold, italic, code, links, Obsidian wikilinks) to ReportLab XML."""
     text = re.sub(r"\[\[[^\]|]+\|([^\]]+)\]\]", r"\1", text)
     text = re.sub(r"\[\[([^\]]+)\]\]", r"\1", text)
-    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", text)
+    text = re.sub(r"\[(?!\^)([^\]]+)\]\(([^)]+)\)", r"\1", text)  # `[^1](...)` is a footnote marker, not a link
 
     code_spans = []
 
@@ -194,10 +195,19 @@ def inline_md(text, accent_hex=None):
     text = re.sub(r"`([^`]+)`", _stash_code, text)
     # Template placeholders such as `<!-- 단계명 -->` are authoring notes, not content.
     text = re.sub(r"<!--.*?-->", "", text, flags=re.S).strip()
+    marks = []
+
+    def _keep_mark(xml):
+        marks.append(xml)
+        return f"\x00FN{len(marks) - 1}\x00"
+
+    text = fn.stash(text, _keep_mark)
     text = escape(text)
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
     text = re.sub(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)", r"<i>\1</i>", text)
 
+    for idx, xml in enumerate(marks):
+        text = text.replace(f"\x00FN{idx}\x00", xml)
     for idx, code in enumerate(code_spans):
         color_attr = f' color="{accent_hex}"' if accent_hex else ""
         text = text.replace(f"\x00CODE{idx}\x00", f'<font name="DS-Semibold"{color_attr}>{code}</font>')
@@ -925,6 +935,12 @@ def parse_markdown(md_text, mode):
             pending_dds = None
             continue
 
+        if fn.DEF_RE.match(line):
+            items, i = fn.parse_definitions(lines, i)
+            blocks.append({"kind": "footnotes", "items": items})
+            pending_dds = None
+            continue
+
         # Standalone Markdown image: ![caption](path)
         im = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$", stripped)
         if im:
@@ -997,7 +1013,7 @@ def parse_markdown(md_text, mode):
                               else "right" if sp.endswith(":") else "left")
             i += 2
             rows = []
-            while i < len(lines) and lines[i].strip() and "|" in lines[i]:
+            while i < len(lines) and lines[i].strip() and "|" in lines[i] and not fn.DEF_RE.match(lines[i]):
                 row = _split_row(lines[i])
                 if len(row) < len(header):
                     row += [""] * (len(header) - len(row))
@@ -1055,6 +1071,7 @@ def parse_markdown(md_text, mode):
                 or re.fullmatch(r"---+", cur)
                 or re.match(r"^([-*]|\d+\.)\s+", cur)
                 or re.match(r"^<!--", cur)
+                or fn.DEF_RE.match(lines[i])
                 or ("|" in cur and i + 1 < len(lines) and re.match(r"^\s*\|?[\s:-]+\|[\s|:-]*$", lines[i + 1].strip()))
             ):
                 # Stop only after at least one line is taken; a first line that no earlier branch
@@ -1436,6 +1453,7 @@ def _metric_col_widths(columns, rows, total_w, cell_font, head_font, size, pad_x
     (long URLs/identifiers count by their first 12 characters, they may break); spare width goes to the columns whose full
     one-line text is longest, so numeric/short columns stay tight and descriptive columns wrap."""
     n = len(columns)
+    columns, rows = [fn.plain(v) for v in columns], [[fn.plain(v) for v in r] for r in rows]
     mn, pref = [], []
     for c in range(n):
         cells = [(columns[c], head_font)] + [(re.sub(r"[*`_]|\[([^\]]*)\]\([^)]*\)", r"\1", r[c]), cell_font) for r in rows]
@@ -1475,6 +1493,7 @@ def _smart_col_widths(columns, rows, total_w):
         return sum(1.7 if ord(ch) > 127 else 1.0 for ch in s)
 
     n = len(columns)
+    columns, rows = [fn.plain(v) for v in columns], [[fn.plain(v) for v in r] for r in rows]
     scores = []
     for c_idx in range(n):
         col_lens = [_visual_len(columns[c_idx]) * 1.1] + [_visual_len(r[c_idx]) for r in rows]
@@ -2034,6 +2053,32 @@ def _list_paragraphs(blk, body, link_color):
     return out
 
 
+def _footnote_paragraphs(blk, small, link_color):
+    """Footnote definitions as a small list in place: `label. text`, wrapped lines hanging under that item's text."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    out = []
+    for label, text in blk["items"]:
+        mk = f"{label}. "
+        # a long named label must not push the wrapped lines off a narrow cell: the hang is capped
+        w = min(stringWidth(mk, small.fontName, small.fontSize), small.fontSize * 3)
+        st = ParagraphStyle(f"md_footnote_{w:.2f}", parent=small, leftIndent=w, firstLineIndent=-w, spaceBefore=0,
+                            spaceAfter=1)
+        out.append(Paragraph(escape(mk) + inline_md(text, link_color), st))
+    return out
+
+
+def _footnote_labels(blocks, mode):
+    """Every definition label of the document, `columns` / `grid` cells included (they are parsed again when built)."""
+    labels = []
+    for blk in blocks:
+        if blk["kind"] == "footnotes":
+            labels += [label for label, _ in blk["items"]]
+        for cell in blk.get("cells", []):
+            if "[^" in cell:
+                labels += _footnote_labels(parse_markdown(cell, mode)[1], mode)
+    return labels
+
+
 # v0.9.10: an SVG diagram that overflows at the layout text size is drawn at the scale that fits, computed as a ratio
 # (available / needed) from the measure that broke, then measured again; at most this many re-layouts (no search).
 # v0.9.11: the same ratio fit (ratio_fit.RatioFit) serves native diagrams.
@@ -2162,6 +2207,11 @@ def blocks_to_flowables(meta, blocks, tokens, style, content_width, frame_height
                 h_flow.append(Paragraph(inline_md(blk["text"]), style[st_key]))
                 story.append(_keep_with_next(KeepTogether(h_flow)))
                 story.append(_keep_with_next(Spacer(1, gap * 0.3)))
+            continue
+
+        if kind == "footnotes":
+            story.extend(_footnote_paragraphs(blk, style["small"], c["primary"]))
+            story.append(Spacer(1, gap * 0.7))
             continue
 
         if kind == "rule":
@@ -3001,6 +3051,8 @@ def render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir,
         return _render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir, expect_pages, export_png_dir, png_dpi)
     except MathBlockError as exc:  # v0.10.0: name the input file and the block's start line
         raise exc.with_source(md_path) from None
+    finally:
+        fn.begin()  # footnote state belongs to one render
 
 
 def _render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir, expect_pages=None, export_png_dir=None, png_dpi=144):
@@ -3018,6 +3070,7 @@ def _render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir
     md_text = md_path.read_text(encoding="utf-8")
     meta, blocks = parse_markdown(md_text, mode)
     validate_structure(meta, blocks, mode)
+    fn.begin(_footnote_labels(blocks, mode))
     concept_paths = [Path(c) for c in CONCEPT_PATHS]  # --concepts (cwd-relative) first, then frontmatter (md-relative)
     for item in str(meta.get("concepts", "")).split(","):
         if item.strip():
@@ -3037,7 +3090,7 @@ def _render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir
             if b["kind"] == "heading" and b["level"] in {1, 2}:
                 doc_title = b["text"]
                 break
-    doc_title = (doc_title or md_path.stem).replace("\\n", " ").replace("\n", " ")
+    doc_title = fn.strip(doc_title or md_path.stem).replace("\\n", " ").replace("\n", " ")
 
     page_size = WIDESCREEN if layout["canvas"]["kind"] == "widescreen" else (
         landscape(A4) if layout["canvas"]["orientation"] == "landscape" else A4
@@ -3127,6 +3180,7 @@ def _render_markdown_pdf(md_path, layout_spec, theme_spec, output_path, font_dir
         while story and isinstance(story[-1], Spacer):  # v0.9.11: a trailing gap that misses the last page opened a blank one
             story.pop()
     doc.build(story)
+    fn.report()
 
     reader = PdfReader(str(output_path))
     count = len(reader.pages)

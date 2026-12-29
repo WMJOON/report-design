@@ -46,6 +46,7 @@ footer_right: 2099.12.31
 | `<!-- pagebreak -->` | Explicit page break (Document; also accepted in Slide) |
 | frontmatter `section_break: fit` (or `--section-break fit`) | Document: a `#`/`##` section that would overflow the current page starts on a new page; sections that fit share the page. A section longer than a page starts on a fresh page and continues across pages |
 | frontmatter `section_break: h2` (or `--section-break h2`) | Document: every `#`/`##` section after the first starts on a new page; `h3` also breaks at `###`. A `---` rule right before the heading is dropped and an explicit pagebreak is not doubled |
+| `문장.[^1]` + `[^1]: 정의` | Footnote: superscript marker, definitions as a small list where they are written (see "Footnotes" below) |
 | `> [!decision] 제목` | Dark-navy left badge box |
 | `> [!hypothesis] 제목` | Accent-bordered tinted proposition box |
 | `> [!important\|note\|tip] 제목` or `> ...` | Accent left-rule callout |
@@ -63,6 +64,13 @@ footer_right: 2099.12.31
 | ```` ```grid 2x2 ```` | 4-split boxed 2×2 card grid separated by `\|\|\|` |
 | `![caption](path/to/image.png)` | Embedded PNG/JPG image (for charts with no native block, such as radar, line or treemap exports) |
 | `<!-- dds {"semantic": ["Decision"]} -->` | Auto-promotes following paragraph (`Decision` → decision badge, `Assumption`/`Claim` → hypothesis, `Policy`/`Constraint`/`Risk`/`Rationale` → callout) |
+
+### Footnotes `[^label]`
+
+- A marker whose label has a definition anywhere in the document (including a `columns`/`grid` cell) is drawn as a superscript of the label **as written** (no renumbering). Works on A4, landscape, academic and 16:9, in paragraphs, headings, the title, table cells, lists, checklists, quotes/callouts and `columns` cells.
+- `[^label]: text` (indented at most 3 spaces) is a definition. Definitions stay **where they are written**, one item each, in small text; there is no bottom-of-page placement. Indented lines directly under a definition (2 spaces or a tab) join it; a blank line, a code fence or `$$` ends it.
+- Code fences, inline code and formulas are left as typed. A marker without a definition stays literal; a definition with no rendered marker, or a label defined twice, is still listed. Each case prints one `footnotes:` warning and the render continues.
+- Not supported: text inside `diagram` blocks (stays literal without a warning, and a marker used only there counts as not rendered; the exceptions are a diagram's `title:` line and an SVG diagram's `caption:`, which are ordinary paragraphs); definitions inside a quote or callout (printed as typed); multi-paragraph definitions. In a long paragraph a superscript can wrap to the start of the next line.
 
 ## 5. Extended native diagrams
 
