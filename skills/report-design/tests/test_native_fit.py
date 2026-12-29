@@ -141,6 +141,14 @@ eyebrow: STAGE PROGRESSION · 가상 운영 체계의 4단계 전개
 """
 rc, err = render(third(PHASES, slide=False), "document")
 check("A4 third-cell steps renders (was LayoutError, too large)", rc == 0, err[-300:])
-check("A4 third-cell steps: drawn smaller to fit the page", "drawn at" in err, err)
+check("A4 third-cell steps: the cards give up padding and gap, so it fits without being drawn smaller", "drawn at" not in err, err)
+TALL = "```diagram steps\neyebrow: LONG · 가상 장문 단계\n" + "".join(
+    f"- 0{i} | 가상 단계 {i} | " + "가상 설명 문장을 길게 적어 카드를 높게 만든다 " * 3 + "| items: "
+    + "; ".join(["가상 점검 항목을 길게 적는다"] * 3) + "\n"
+    for i in range(1, 5)) + "```\n"
+rc, err = render(third(TALL, slide=False), "document")
+m = re.search(r"diagram\(steps\): drawn at (\d+)%", err)
+check("A4 third-cell steps far taller than a page renders", rc == 0, err[-300:])
+check("A4 third-cell steps far taller than a page: drawn smaller to fit", m is not None and int(m.group(1)) < 90, err[-300:])
 
 sys.exit(1 if fails else 0)

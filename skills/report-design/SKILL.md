@@ -61,6 +61,8 @@ Take a Markdown (`.md`) file as the source of truth — whether a plain Obsidian
    `--layout` and `--theme` accept shorthand names (`document`/`landscape`/`slide`, `editorial`/`corporate`) or explicit `.ttl` paths. Pass `--font-dir /path/to/fonts` when `NotoSansKR-{Regular,SemiBold,Bold}.ttf` are outside `~/Library/Fonts`. Pass `--expect-pages N` to enforce exact page/slide count.
 4. **Visual verification (required)**: Convert to PNG (`--export-png-dir` or `pdftoppm -png -r 160`) and inspect every page. Confirm Korean glyphs, Document heading hierarchy or Slide headline prominence, color contrast, table widths, uniform diagram card heights, crisp arrows, and zero clipping.
 
+**Tests** (from the skill folder): `.venv/bin/python -m pytest` runs every `tests/test_*.py` as one item in its own process (`tests/conftest.py`); a single file also runs directly with `.venv/bin/python tests/test_<name>.py`.
+
 ## Display math (`$$` blocks, v0.10.0)
 
 Document and landscape layouts draw display formulas with MathText (matplotlib, `cm` font set, glyphs as outlines) → SVG → svglib → **vector paths** in the PDF. No LaTeX, shell or network. matplotlib is imported only when a document has a formula; install with `bash scripts/setup_venv.sh` (or `pip install 'matplotlib>=3.10.8,<4'`).

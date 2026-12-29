@@ -2,13 +2,17 @@
 """Vector editorial diagram components styled after cathrynlavery/diagram-design."""
 import math
 import re
+import unicodedata
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.textsplit import ALL_CANNOT_START
 from reportlab.pdfbase import pdfmetrics
 from reportlab.platypus import Flowable, Paragraph
+from reportlab.platypus.paragraph import ParaLines, cjkU, makeCJKParaLine
+from reportlab.rl_config import _FUZZ
 
 
 DIAGRAM_PALETTE_KEYS = {
@@ -453,8 +457,140 @@ def _diagram_styles(dp, presentation, label=1.0, text=None):
     }
 
 
-def _para(text, style):
-    return Paragraph(_safe_text(text), style)
+# Chunks a diagram line must not be cut inside: a number (sign/currency, separators) with its attached unit (%, letters or
+# up to 3 Hangul syllables), and a Latin word. ReportLab's CJK wrapping otherwise breaks them between any two characters.
+_ATOM_RE = re.compile(r"[$₩€£¥+\-±~]?\d+(?:[.,:/]\d+)*(?:%p?|[A-Za-z]+|[가-힣]{1,3})?"
+                      r"|[A-Za-z0-9]+(?:['’\-_.][A-Za-z0-9]+)*")
+# The number part alone: when number+unit is wider than the line, the break goes between the two (12,000 / 건).
+_NUM_RE = re.compile(r"[$₩€£¥+\-±~]?\d+(?:[.,:/]\d+)*(?:%p?)?")
+_EOJEOL_RE = re.compile(r"[^\s·/→]+")  # a Korean word with its particle; opt-in (steps titles)
+_CANNOT_END = "([{‘“「『（《〈【"
+SHRINK_MIN_PT = 7.0  # A4: smallest size a card text is shrunk to so that a chunk stays whole. Slides are read projected,
+# so their floor is the diagram's own smallest (meta) size. A text already smaller than the floor is not shrunk.
+# Steps cards that are too narrow for a chunk give up space before text size: side padding, then the arrow gap.
+STEPS_PAD_MIN = 4.5  # pt, card side padding (slides x1.5)
+STEPS_GAP_MIN = 14.0  # pt, gap with an arrow: a ~6pt head and a visible shaft (slides 18pt, its head is larger)
+STEPS_GAP_MIN_PLAIN = 4.0  # pt, gap without arrows (slides x1.5)
+
+
+class _DiagramPara(Paragraph):
+    """CJK-wrapped diagram text that moves a number+unit or Latin word to the next line instead of cutting it. A chunk
+    wider than the line is still cut between characters (number and unit are parted first). With `eojeol`, a Korean word
+    is kept too. Lines the stock algorithm leaves whole are returned unchanged."""
+
+    levels = (_ATOM_RE, _NUM_RE)  # tried in this order: the first chunk that fits the line is kept
+
+    def _glyphs(self):
+        U = []
+        for f in self.frags:
+            text = getattr(f, "text", None)
+            if text is None:
+                text = "".join(getattr(f, "words", []))
+            U.extend(cjkU(t, f, "utf8") for t in text) if text else U.append(cjkU(text, f, "utf8"))
+        return U
+
+    def _atoms(self, U):
+        """[(start, end, width)] glyph ranges of the protected chunks, level by level (empty <br/> glyphs are 0 wide)."""
+        chars, index = [], []
+        for i, u in enumerate(U):
+            chars.extend(u or "\n")
+            index.append(i)
+        return [(index[m.start()], index[m.end() - 1] + 1, sum(U[i].width for i in range(index[m.start()], index[m.end() - 1] + 1)))
+                for level in self.levels for m in level.finditer("".join(chars))]
+
+    def widest_atom(self):
+        return max((w for _, _, w in self._atoms(self._glyphs())), default=0.0)
+
+    def breakLinesCJK(self, maxWidths):
+        widths = list(maxWidths) if isinstance(maxWidths, (list, tuple)) else [maxWidths]
+        stock = super().breakLinesCJK(widths)
+        if getattr(self, "_splitpara", 0) or not stock.lines:
+            return stock
+        U = self._glyphs()
+        atoms = self._atoms(U)
+        text = "".join(u or "\n" for u in U)
+        if stock.kind == 0:
+            lines = ["".join(words) for _, words in stock.lines]
+        else:
+            lines = ["".join(getattr(w, "text", "") for w in line.words) for line in stock.lines]
+        pos = 0
+        for n, line in enumerate(lines[:-1]):
+            at = text.find(line, pos)
+            if at < 0:
+                return stock
+            pos = at + len(line)
+            width = widths[min(n, len(widths) - 1)]
+            if any(a < pos < b and w <= width + _FUZZ for a, b, w in atoms):
+                return self._break_keeping_atoms(U, atoms, widths, stock)
+        return stock
+
+    def _break_keeping_atoms(self, U, atoms, widths, stock):
+        """The stock CJK greedy loop (cjkFragSplit) plus one rule: a break inside a chunk that fits moves before it."""
+        spans, start, n = [], 0, len(U)
+        while start < n:
+            width = widths[min(len(spans), len(widths) - 1)]
+            end, used, forced = start, 0.0, False
+            while end < n:
+                used += U[end].width
+                end += 1
+                forced = hasattr(U[end - 1].frag, "lineBreak")
+                if forced or (used > width + _FUZZ and used > 0):
+                    break
+            else:
+                spans.append((start, n, width, False))
+                break
+            if not forced:
+                over, moved = end - 1, False
+                if ord(U[over] or " ") < 0x3000:  # back up to a space or a CJK character in the second half of the line
+                    for j in range(over, (start + end) >> 1, -1):
+                        if (U[j] and unicodedata.category(U[j]) == "Zs") or ord(U[j] or " ") >= 0x3000:
+                            if j + 1 < end:
+                                end, moved = j + 1, True
+                                break
+                if not moved and U[over] not in ALL_CANNOT_START and end > start + 1:
+                    end -= 1
+                for a, b, w in atoms:
+                    if a < end < b and a > start and w <= width + _FUZZ:
+                        end = a
+                        while end - 1 > start and U[end - 1] in _CANNOT_END:
+                            end -= 1
+                        break
+            spans.append((start, end, width, forced))
+            start = end
+        used = [sum(u.width for u in U[a:b]) for a, b, _, _ in spans]
+        if stock.kind == 0:
+            return stock.clone(lines=[(width - w, ["".join(U[a:b])]) for (a, b, width, _), w in zip(spans, used)])
+        calc = getattr(self, "autoLeading", getattr(self.style, "autoLeading", "")) not in ("", "off")
+        return ParaLines(kind=1, lines=[makeCJKParaLine(U[a:b], width, w, width - w, forced, calc)
+                                        for (a, b, width, forced), w in zip(spans, used)])
+
+
+def _para(text, style, eojeol=False):
+    p = _DiagramPara(_safe_text(text), style)
+    if eojeol:
+        p.levels = (_EOJEOL_RE,) + _DiagramPara.levels
+    return p
+
+
+def _shrunk_styles(items, floor_pt):
+    """items: [(role, text, style, avail_width)] -> {role: style} for the roles where a chunk is wider than its line. A
+    role and its `_accent` colour variant are one role: every text of it gets the same smaller size (leading too), never below floor_pt; past that it is cut."""
+    need, styles = {}, {}
+    for role, text, style, avail in items:
+        styles[role] = style
+        widest = _para(text, style, role == "node_title").widest_atom()
+        if avail > 0 and widest > avail + _FUZZ:
+            key = role.removesuffix("_accent")
+            need[key] = min(need.get(key, 1.0), avail / widest * 0.999)
+    out = {}
+    for role, style in styles.items():
+        ratio = need.get(role.removesuffix("_accent"))
+        if ratio is None:
+            continue
+        ratio = max(ratio, min(1.0, floor_pt / style.fontSize))
+        out[role] = ParagraphStyle(f"{style.name}_fit", parent=style, fontSize=style.fontSize * ratio,
+                                   leading=style.leading * ratio)
+    return out
 
 
 def _draw_arrow(canvas, x1, y1, x2, y2, color_hex, head_len=4.6, head_w=2.6, line_width=0.9):
@@ -1247,6 +1383,7 @@ class DiagramFlowable(SurveyChartMixin, Flowable):
         self.at_floor = False
         if self.fit_h is not None and self.nat_h > self.fit_h + 0.5:
             smallest = min(st.fontSize for st in self._text_styles())
+            smallest = min(smallest, getattr(self, "_shrunk_min", None) or smallest)
             f_min = min(1.0, LABEL_MIN_PT / smallest)
             lo, hi = None, (1.0, self.nat_h)  # the largest scale that fits, the smallest that overflows: (scale, height)
             for _ in range(FIT_PASSES):
@@ -1395,23 +1532,57 @@ class DiagramFlowable(SurveyChartMixin, Flowable):
         connect = self.data.get("connect", True)
         n = len(nodes)
         arrow_gap = (20.0 if connect else 8.0) * (1.5 if self.presentation else 1.0)
-        card_w = (inner_w - arrow_gap * (n - 1)) / n
         c_pad_x = 9.0 if not self.presentation else 13.0
         c_pad_y = 8.5 if not self.presentation else 13.0
-        text_w = card_w - 2 * c_pad_x
         line_gap = 3.0 if not self.presentation else 4.5
+
+        def role_of(node, key):
+            acc = "_accent" if node.get("accent", False) and key in ("eyebrow", "footer") else ""
+            return f"node_{key}{acc}"
+
+        texts = [(role_of(node, k), node[k], self.styles[role_of(node, k)], 0.0)
+                 for node in nodes for k in ("eyebrow", "title", "body", "footer", "caption") if node.get(k)]
+        texts += [("pill", item, self.styles["pill"], 11.0) for node in nodes for item in node.get("items") or []]
+        # Padding, gap and shrinking are decided at the unscaled width, not at the wider width of a height fit
+        # (draw_scale < 1): they must stay the same there, so that "a wider layout is never taller" still holds.
+        pad = getattr(self, "_pad_x", 0.0)
+        full_w = (inner_w + 2 * pad) * self.draw_scale - 2 * pad
+        k = 1.5 if self.presentation else 1.0
+        readable = min(st.fontSize for st in self.styles.values()) if self.presentation else SHRINK_MIN_PT
+        floor_pt = max(readable, LABEL_MIN_PT)
+        pad_min = STEPS_PAD_MIN * k
+        gap_min = (18.0 if self.presentation else STEPS_GAP_MIN) if connect else STEPS_GAP_MIN_PLAIN * k
+        widest_w = (full_w - gap_min * (n - 1)) / n - 2 * pad_min  # the most a card can offer its text
+        # need: the text width that keeps every chunk whole at full size; space is given up for it before any text shrinks.
+        # Exception, eyebrows (small Latin labels): one that no padding, gap or floor size can hold is left to be cut
+        # and does not move the cards.
+        need, eyebrow, lost = 0.0, 0.0, False
+        for role, text, st, extra in texts:
+            widest = _para(text, st, role == "node_title").widest_atom()
+            if role.startswith("node_eyebrow"):
+                eyebrow = max(eyebrow, (widest + extra) * 1.001)
+                lost = lost or widest * min(1.0, floor_pt / st.fontSize) + extra > widest_w
+            else:
+                need = max(need, (widest + extra) * 1.001)
+        if not lost:
+            need = max(need, eyebrow)
+        card_full = (full_w - arrow_gap * (n - 1)) / n
+        if need > card_full - 2 * c_pad_x:  # only an overflowing figure changes: padding first, then the gap
+            c_pad_x = max(pad_min, min(c_pad_x, (card_full - need) / 2))
+            if need > card_full - 2 * c_pad_x:
+                arrow_gap = max(gap_min, min(arrow_gap, (full_w - n * (need + 2 * c_pad_x)) / (n - 1)))
+        card_w = (inner_w - arrow_gap * (n - 1)) / n
+        text_w = card_w - 2 * c_pad_x
+        fit_w = (full_w - arrow_gap * (n - 1)) / n - 2 * c_pad_x
+        texts = [(role, text, st, fit_w - extra) for role, text, st, extra in texts]
+        shrunk = _shrunk_styles(texts, floor_pt)
+        self._shrunk_min = min((st.fontSize for st in shrunk.values()), default=None)  # read by the height fit's floor
+        styles = {**self.styles, **shrunk}
 
         measured_nodes = []
         max_card_h = 0.0
         for node in nodes:
-            is_accent = node.get("accent", False)
-            top_parts = []
-            if node.get("eyebrow"):
-                st = self.styles["node_eyebrow_accent"] if is_accent else self.styles["node_eyebrow"]
-                top_parts.append(_para(node["eyebrow"], st))
-            top_parts.append(_para(node["title"], self.styles["node_title"]))
-            if node.get("body"):
-                top_parts.append(_para(node["body"], self.styles["node_body"]))
+            top_parts = [_para(node[k], styles[role_of(node, k)], k == "title") for k in ("eyebrow", "title", "body") if node.get(k)]
             top_m, top_h = _wrap_stack(top_parts, text_w, line_gap)
 
             pills_m = []
@@ -1421,18 +1592,13 @@ class DiagramFlowable(SurveyChartMixin, Flowable):
                 pill_pad_y = 3.5
                 pill_gap = 4.0
                 for idx, item in enumerate(node["items"]):
-                    p = _para(item, self.styles["pill"])
+                    p = _para(item, styles["pill"])
                     _, ph = p.wrap(text_w - 2 * pill_pad_x, 10000)
                     box_ph = ph + 2 * pill_pad_y
                     pills_m.append((p, ph, box_ph, pill_pad_x, pill_pad_y))
                     pills_h += box_ph + (pill_gap if idx else 0.0)
 
-            bot_parts = []
-            if node.get("footer"):
-                st = self.styles["node_footer_accent"] if is_accent else self.styles["node_footer"]
-                bot_parts.append(_para(node["footer"], st))
-            if node.get("caption"):
-                bot_parts.append(_para(node["caption"], self.styles["node_caption"]))
+            bot_parts = [_para(node[k], styles[role_of(node, k)]) for k in ("footer", "caption") if node.get(k)]
             bot_m, bot_h = _wrap_stack(bot_parts, text_w, 2.5) if bot_parts else ([], 0.0)
 
             h = c_pad_y + top_h + c_pad_y
